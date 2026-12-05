@@ -59,12 +59,12 @@ early). Stage 3: **3a done**, 3b next.
 
 ```
 src/
-├── main.rs            # mod models; mod routes;  router(), bind, serve
+├── main.rs            # mod models; mod routes;  routes::app(), bind, serve
 ├── models.rs          # mod reading;  pub use reading::Reading;
 ├── models/reading.rs  # Reading: derive(Debug, Serialize, Deserialize), rename_all = "camelCase",
 │                      #   private fields sensor_id: String, unit_location: Option<String>, value: f64
 │                      #   pub fn new(sensor: &str, value: f64) (unit_location: None)
-├── routes.rs          # mod health; mod sensors;  pub fn router(): merge(health_routes()), nest("/api/sensors", sensor_routes())
+├── routes.rs          # mod health; mod sensors;  pub fn app(): merge(health_routes()), nest("/api/sensors", sensor_routes())
 └── routes/
     ├── health.rs      # GET /health (returns a Reading; suggested: "ok"), GET /ping
     └── sensors.rs     # GET /latest, POST / (create_readings: Json<Reading> → prints, returns "alrity")
@@ -75,11 +75,8 @@ api.rest               # REST Client requests (health, ping, POST /api/sensors)
 - The POST stays at `POST /api/sensors` for now (user's choice). Revisit with `Path` in 3c
   (`/api/sensors/{id}/readings` is an option).
 
-Small open review points:
-- `main.rs`: `Router::new().merge(router())` can be just `router()` (then `use axum::Router` goes too)
-- `routes.rs`: the comment at the top only mentions `sensors.rs`
-- `reading.rs`: typo in the comment ("internale snake_Case")
-- `health()` returns a `Reading`; a plain `"ok"` would be more honest
+Open points:
+- `health()` returns a `Reading`. The user plans a proper status struct for it later.
 - The "break it" tests from 3a (no Content-Type, invalid JSON, wrong type, missing/extra field): not
   confirmed done
 
@@ -121,7 +118,7 @@ on those come up.
 - **Modules** (see `docs/modules.md`): declared with `mod`, not discovered; `mod` once in the parent vs
   `use` anywhere; `mod x;` resolves to the folder named after the current module; `routes.rs` + `routes/`
   vs `mod.rs`; re-exports (`pub use`) ≈ barrel `index.ts`; E0432, E0583, E0252
-- Combining route modules: one `pub fn router()` in `routes.rs`, `merge` (same level) vs `nest` (prefix)
+- Combining route modules: one `pub fn app()` in `routes.rs`, `merge` (same level) vs `nest` (prefix)
 - Private fields + `pub fn new`; `derive` works with private fields (generated in the same module)
 - VS Code: CodeLLDB, `preLaunchTask` for rebuild on restart
 - **Extractors**: handler parameters (`Json<T>` in), destructuring `Json(reading)`; pass the handler
@@ -134,7 +131,6 @@ on those come up.
 
 ## Next step: stage 3b
 
-0. Optional quick fixes from the review points above.
 1. **3b:** store readings in shared in-memory state: `HashMap<String, Reading>` (latest per sensor, keyed
    by `sensor_id`) in `Arc<Mutex<_>>`, `.with_state()`, `State` extractor, extractor order (`Json` last).
    Probably a new `state.rs`. Concepts: `Arc` (shared ownership across tasks), `Mutex` (one writer at a

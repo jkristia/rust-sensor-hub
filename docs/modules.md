@@ -13,13 +13,13 @@ src/
 ├── models.rs          # mod reading;  pub use reading::Reading;
 ├── models/
 │   └── reading.rs     # Reading + derive + impl Reading
-├── routes.rs          # mod health; mod sensors;  pub fn router() -> Router
+├── routes.rs          # mod health; mod sensors;  pub fn app() -> Router
 └── routes/
     ├── health.rs      # GET /health, GET /ping  (server liveness, at the root)
     └── sensors.rs     # /api/sensors/...
 ```
 
-`main.rs` has no handlers: it declares `mod models; mod routes;`, calls `routes::router()`, binds and
+`main.rs` has no handlers: it declares `mod models; mod routes;`, calls `routes::app()`, binds and
 serves.
 
 Planned additions, each file with one job:
@@ -183,7 +183,7 @@ use crate::models::Reading;   // ✅
 main.rs          mod models;  mod routes;
 ├── models.rs        mod reading;  pub use reading::Reading;
 │   └── reading.rs
-└── routes.rs        mod health;  mod sensors;
+└── routes.rs        mod health;  mod sensors;  pub fn app()
     ├── health.rs
     └── sensors.rs   use crate::models::Reading;   ← only a `use`
 ```
@@ -257,7 +257,7 @@ Callers write `use crate::models::Reading;`, and the file layout is an internal 
 ## 8. Combining route modules in `routes.rs`
 
 Each route file exposes one function that returns its own `Router`. `routes.rs` keeps the child modules
-private and combines them into one public `router()`:
+private and combines them into one public `app()`:
 
 ```rust
 // routes.rs
@@ -268,7 +268,7 @@ use axum::Router;
 use health::health_routes;
 use sensors::sensor_routes;
 
-pub fn router() -> Router {
+pub fn app() -> Router {
     Router::new()
         .merge(health_routes())                 // paths stay as they are: /health, /ping
         .nest("/api/sensors", sensor_routes())  // paths get a prefix: /api/sensors/latest
@@ -277,10 +277,20 @@ pub fn router() -> Router {
 
 ```rust
 // main.rs
-let app = routes::router();
+let app = routes::app();
 ```
 
 `main.rs` doesn't need to know which route groups exist or which prefix each one is mounted under.
+
+### The returned router *is* the app
+
+There's no global app object that routes get appended to. `Router::new()` in `app()` creates the router,
+each `.merge`/`.nest` consumes it and returns an extended one (`self -> Self`), and the finished router is
+moved out to `main`, which hands it to `axum::serve`. So `Router::new().merge(routes::app())` in `main.rs`
+would merge the complete router into an empty one: correct, but pointless (like `[...[], ...routes]`).
+
+Named `app()` rather than `router()` because that's what it means, and because integration tests later
+call `app()` to get the full router without starting a server.
 
 ### `merge` vs `nest`
 
@@ -294,7 +304,7 @@ Where a route ends up is decided here, not by which file it's in.
 ### Adding a new route module
 
 1. Create `src/routes/<name>.rs` with handlers and a `pub fn <name>_routes() -> Router`.
-2. In `routes.rs`: `mod <name>;` plus `.merge(...)` or `.nest("/prefix", ...)` in `router()`.
+2. In `routes.rs`: `mod <name>;` plus `.merge(...)` or `.nest("/prefix", ...)` in `app()`.
 3. Nothing changes in `main.rs`.
 
 ### Re-export or combine?
@@ -311,7 +321,7 @@ same name. The options:
 
 1. Unique names (`health_routes`, `sensor_routes`), which is what this project uses.
 2. Rename while re-exporting: `pub use sensors::routes as sensor_routes;`
-3. Don't re-export at all: call `health::routes()` and `sensors::routes()` inside `router()`. The
+3. Don't re-export at all: call `health::routes()` and `sensors::routes()` inside `app()`. The
    prefix keeps them apart, and the child modules can be reached from `routes.rs` even though they're
    private.
 

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")] // JSON in camelCase, internale snake_Case
+#[serde(rename_all = "camelCase")] // JSON in camelCase, internally snake_Case
 pub struct Reading {
     sensor_id: String,
     unit_location: Option<String>,

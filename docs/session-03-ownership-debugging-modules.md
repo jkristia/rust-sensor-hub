@@ -460,7 +460,7 @@ route modules in `routes.rs`.
 
 Points from this session that were specific to the routes:
 
-- **Where a route ends up is decided by how `router()` combines the groups**, not by its file:
+- **Where a route ends up is decided by how `app()` (first named `router()`) combines the groups**, not by its file:
   `.merge(health_routes())` keeps `/health` at the root, `.nest("/api/sensors", ...)` would put it at
   `/api/sensors/health`.
 - **Server health isn't sensor health.** `/health` and `/ping` answer "is the server up?" (used by load
