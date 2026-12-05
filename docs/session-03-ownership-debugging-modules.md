@@ -1,7 +1,10 @@
-# Session 3: ownership and `self` in methods (2026-12-05)
+# Session 3: ownership, `self`, debugging and the module split (2026-12-05)
 
-Why chaining `Router::new().route(...).route(...)` works, but calling `app.route(...)` on separate lines
-doesn't.
+Ownership and `self` in methods, setting up the VS Code debugger, `Debug` and printing, writing
+`Reading::new`, and splitting `main.rs` into modules.
+
+Two topics from this session have their own notes, which grow across sessions:
+[visibility.md](visibility.md) and [modules.md](modules.md).
 
 The questions I asked, and the answers.
 
@@ -257,3 +260,210 @@ Always check the signature:
 
 - `self`: the value is moved in, so capture what comes back.
 - `&self` / `&mut self`: borrowed, so you keep your variable.
+
+---
+
+## 5. Debugger setup: CodeLLDB or LLDB DAP?
+
+**CodeLLDB** (`vadimcn.vscode-lldb`) is the standard choice for Rust:
+
+- it understands Cargo, so it can build before debugging and find the binary
+- it ships with Rust formatters: `String`, `Vec`, `HashMap` show their contents in the Variables panel
+- rust-analyzer's "▶ Debug" links above `main` use it
+
+LLDB DAP is LLVM's own extension. It works, but it's more bare-bones for Rust.
+
+### Restart should rebuild
+
+CodeLLDB's `"cargo"` block in `launch.json` builds once, when the configuration is first resolved, so
+⇧⌘F5 relaunched the old binary. The fix: a separate build task that runs before every launch.
+
+```jsonc
+// .vscode/tasks.json
+{ "label": "cargo build", "type": "shell", "command": "cargo",
+  "args": ["build", "--bin=sensor-hub"], "problemMatcher": ["$rustc"] }
+
+// .vscode/launch.json
+{ "type": "lldb", "request": "launch", "name": "Debug sensor-hub",
+  "preLaunchTask": "cargo build",
+  "program": "${workspaceFolder}/target/debug/sensor-hub" }
+```
+
+Workflow: edit, save, ⇧⌘F5. The server stops, rebuilds and starts again, and breakpoints keep working.
+
+- Only one process can hold port 3000: the debugger **or** `cargo run`, not both.
+- Breakpoints in `async fn` work as usual. Stepping *out* of a handler lands in tokio/axum internals, so
+  press F5 to continue instead.
+
+### No `nodemon` + auto-attach
+
+Node can restart on save and re-attach the debugger automatically (`"restart": true`). CodeLLDB has no
+equivalent. `bacon run` (or the older `cargo watch -x run`) rebuilds and restarts on save, but without
+the debugger. With a debugger, Rust's loop is "save, then restart with one key".
+
+---
+
+## 6. `#[derive(Debug)]` goes on the type, not the function
+
+`derive` generates a trait implementation **for a type** (struct or enum). A function isn't a type, so
+it can't derive anything. Add `Debug` to the existing list on the struct:
+
+```rust
+#[derive(Debug, Serialize)]
+struct Reading { ... }
+```
+
+`{:?}` in `println!("{:?}", result)` means "format with the `Debug` trait", so `Reading` must implement
+it, just as `Json(result)` needs `Serialize`. Without it:
+
+```
+error[E0277]: `Reading` doesn't implement `Debug`
+```
+
+E0277 means "this type doesn't implement a required trait". It's common, for example when an axum
+handler's return type doesn't implement `IntoResponse`.
+
+`String` and `f64` print without anything extra because the standard library implements `Debug` for
+them. A derived `Debug` calls `Debug` on each field in turn.
+
+- `{:#?}` pretty-prints.
+- `dbg!(expr)` prints file, line, expression and value to stderr, then **returns** the value, so it can
+  wrap an expression in place: `Json(dbg!(Reading { ... }))`. For temporary checks only.
+
+---
+
+## 7. `print!` printed nothing
+
+Rust's stdout is **line-buffered**: text is collected in memory and sent to the terminal when a newline
+appears (or on flush, or when the buffer is full). Each terminal write is a system call, so batching is
+faster.
+
+- `println!` adds `\n`, so the line goes out right away.
+- `print!` adds nothing, so the text waits in the buffer.
+
+In a short program the buffer is flushed on exit. A server never exits, so the text waits until something
+else prints a newline.
+
+To print without a newline, flush yourself:
+
+```rust
+use std::io::Write;   // brings the `flush` method into scope
+
+print!("working...");
+std::io::stdout().flush().unwrap();
+```
+
+`use std::io::Write` is needed because `flush` is a method of the `Write` **trait**, and trait methods are
+only callable when the trait is in scope.
+
+`eprintln!` / `eprint!` write to **stderr**, which isn't buffered. Convention: stdout for program output,
+stderr for logs and diagnostics. Later this is replaced by `tracing`.
+
+TS comparison: `console.log` ≈ `println!`, `process.stdout.write("x")` ≈ `print!`.
+
+---
+
+## 8. Is a named result variable free?
+
+```rust
+let result: Reading = Reading { ... };   // a line to set a breakpoint on
+Json(result)
+```
+
+Yes, in practice:
+
+- **Release build:** the optimizer removes the variable completely. Same machine code as
+  `Json(Reading { ... })`.
+- **Debug build:** `result` gets a stack slot, and moving it into `Json` copies 32 bytes (the `String`'s
+  ptr/len/capacity + the `f64`). The heap text isn't copied. A few nanoseconds.
+- **The `: Reading` annotation** exists only at compile time and produces no code.
+
+Debuggers don't show return values well, so a named variable is the practical way to inspect them. This
+is my preferred style.
+
+---
+
+## 9. Writing `Reading::new`
+
+```rust
+impl Reading {
+    pub fn new(sensor: &str, value: f64) -> Self {
+        let reading: Reading = Reading {
+            sensor: sensor.to_string(),
+            value,               // shorthand for `value: value`, like TS object literals
+        };
+        reading
+    }
+}
+```
+
+- **No `self` parameter:** no `Reading` exists yet when `new` is called. A function in an `impl` block
+  without `self` is an **associated function** ≈ C# `static`. Call it with `Reading::new(...)` (`::`,
+  not `.`).
+- `new` is a naming convention, not a keyword. Rust has no built-in constructors.
+- Taking `&str` means callers can pass a literal directly: `Reading::new("abc", 1.23)`. With `String`
+  they'd have to write `Reading::new("abc".to_string(), 1.23)`.
+
+### `self` is a keyword
+
+`let self: Reading = ...` doesn't compile:
+
+```
+error: expected identifier, found keyword `self`
+```
+
+Like `this` in C#/TS, `self` is reserved. It only means something as a method's first parameter. The
+usual name for the variable is the type name in lowercase: `reading`.
+
+### `return` at the end isn't idiomatic
+
+`return reading;` on the last line works, but the usual style is the bare last expression `reading`
+(no `return`, no `;`). `return` is kept for **early** exits. A breakpoint on the bare `reading` line
+works the same.
+
+---
+
+## 10. `cargo clippy`
+
+Clippy is Rust's official **linter** (≈ ESLint), included with Rust. It compiles like `cargo check`, then
+runs hundreds of extra lints for non-idiomatic, needlessly complicated or likely-buggy code. Each warning
+links to an explanation. `cargo clippy --fix` applies suggestions.
+
+Tested on three variants of the same function:
+
+```rust
+fn annotated(v: f64) -> R { let x: R = R { v }; x }        // ✅ no warning
+fn plain(v: f64)     -> R { let x = R { v }; x }           // ⚠️ let_and_return
+fn ret(v: f64)       -> R { let x: R = R { v }; return x; } // ⚠️ needless_return
+```
+
+- `needless_return` warns about `return` on the last line.
+- `let_and_return` warns about "bind to a variable, then return it", **unless the variable has a type
+  annotation**: then clippy assumes it's there on purpose.
+
+So the preferred style (named, annotated, returned as the last expression) passes clippy.
+
+Make rust-analyzer run clippy on save, so warnings show as squiggles (`.vscode/settings.json`):
+
+```json
+"rust-analyzer.check.command": "clippy"
+```
+
+---
+
+## 11. Splitting `main.rs` into modules
+
+The module system got its own topic note: **[modules.md](modules.md)**. It covers `mod` vs `use`, how
+`mod x;` finds its file, `routes.rs` vs `mod.rs`, re-exports (`models.rs` ≈ `index.ts`) and combining
+route modules in `routes.rs`.
+
+Points from this session that were specific to the routes:
+
+- **Where a route ends up is decided by how `router()` combines the groups**, not by its file:
+  `.merge(health_routes())` keeps `/health` at the root, `.nest("/api/sensors", ...)` would put it at
+  `/api/sensors/health`.
+- **Server health isn't sensor health.** `/health` and `/ping` answer "is the server up?" (used by load
+  balancers, Docker, Kubernetes), so they stay at the root in `health.rs`. A status endpoint for one
+  sensor (`/api/sensors/{id}/...`) belongs in `sensors.rs`.
+- **Private fields still worked:** `Reading`'s fields stayed private, other modules use `pub fn new`,
+  and `#[derive(Serialize)]` still works (see [visibility.md](visibility.md), section 2).

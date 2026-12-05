@@ -73,3 +73,33 @@ impl Serialize for Reading {
 - Trait impl methods take the trait's visibility. Don't write `pub` on them.
 - This starts to matter once the code is split into modules (`sensors.rs`, `db.rs`). That's when the
   compiler will start asking for `pub`.
+
+---
+
+## 2. Do `Reading`'s fields need `pub` when used from another module?
+
+No, not in this project so far. After the split, `Reading` lives in `models::reading`, and
+`routes::sensors` and `routes::health` use it:
+
+```rust
+// models/reading.rs
+#[derive(Debug, Serialize)]
+pub struct Reading {      // pub: other modules can name the type
+    sensor: String,       // private
+    value: f64,           // private
+}
+
+impl Reading {
+    pub fn new(sensor: &str, value: f64) -> Self { ... }   // pub: the way in
+}
+```
+
+- **`Reading::new` is `pub`**, so other modules create a `Reading` through it. They can't write
+  `Reading { sensor: ..., value: ... }` themselves, because the fields are private.
+- **`#[derive(Serialize)]` still works** with private fields: the generated `impl Serialize for Reading`
+  is placed in the **same module** as the struct, and private means "private to the module", so it can
+  read the fields. The JSON output still has both fields.
+- `pub struct` alone doesn't make the fields public. Each field has its own visibility.
+
+Only make visible what the compiler requires. When other modules need to **read** `reading.sensor`
+(for example to use it as a `HashMap` key), the choice is `pub` fields or getter methods.
