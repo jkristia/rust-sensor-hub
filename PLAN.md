@@ -39,7 +39,7 @@ sensor-hub/
 | # | Stage | Rust concepts | Status |
 |---|-------|---------------|--------|
 | 1 | Hello world: `GET /` and `GET /ping` return text | cargo, axum basics, async, `unwrap`, `&'static str` | ✅ done |
-| 2 | JSON: `Reading` struct, `GET /api/sensors/latest`, route grouping with `nest` | structs, serde derive, `String` vs `&str`, `Json<T>`, `merge`/`nest` | ⏭ next |
+| 2 | JSON: `Reading` struct, `GET /api/sensors/latest`, route grouping with `nest` | structs, serde derive, `String` vs `&str`, `Json<T>`, `merge`/`nest` | 🔶 nearly done |
 | 3 | Several sensors, in-memory state: `POST /api/readings`, `GET /api/sensors`, `GET /api/sensors/{id}/latest` | `Vec`, `HashMap`, shared state `Arc<Mutex<_>>`, axum `State` and `Path` extractors, `Deserialize` | |
 | 4 | Split into modules (`routes/`, `models.rs`) | `mod`, `pub`, file layout | |
 | 5 | Mock sensors as background tasks (kitchen, bedroom, outside, cpu…) | `tokio::spawn`, intervals, `trait Sensor`, generics, `rand` | |
@@ -52,30 +52,45 @@ sensor-hub/
 | 12 | Logging/config | `tracing`, env config | |
 | ⭐ | Pico W real sensor / deploy server to a Pi | embedded `no_std`, embassy, cross-compiling | stretch |
 
-## Current state (end of session 1, 2026-12-04)
+## Current state (end of session 2, 2026-12-04)
 
-`src/main.rs` has `GET /` → `"yo yo"` and `GET /ping` → `"pong"`, using chained `.route()` calls, on
-`localhost:3000`. Dependencies are axum 0.8 and tokio (full). serde **not** added yet.
+Stage 2 is **mostly done**. `src/main.rs` compiles:
+- serde added (`derive` feature)
+- `#[derive(Serialize)] struct Reading { sensor: String, value: f64 }`
+- `fn sensor_routes() -> Router` with `GET /latest` returning `Json(result)` (`"abc"`, `1.23`)
+- nested with `.nest("/api/sensor", sensor_routes())`: note **singular** `sensor`, the plan says `sensors`
+
+Not yet done: curl test, code review.
+
+Session notes (questions + explanations) live in `docs/`, one file per session.
 
 ### Concepts covered so far
 - cargo basics (`cargo new`, `cargo add`, `cargo run`), `Cargo.toml` ≈ `package.json`
 - `#[tokio::main]`, `async`/`.await`, `.unwrap()` (temporary)
 - Implicit return (last expression without `;`)
-- `&'static str` (just touched on, will come back)
 - **Ownership / move** (error E0382): `Router::route(self, ...) -> Self` consumes the router.
   The fix is chaining or shadowing (`let app = app.route(...)`). `mut` doesn't help here.
   `self` vs `&self` vs `&mut self`.
-- Route grouping with `.merge()` and `.nest()`: explained, not yet written
+- Route grouping with `.merge()` and `.nest()` (`nest` now used)
+- **Traits** ≈ interfaces; **`derive`** = compile-time code generation of an `impl` (≈ C# source generator,
+  not a TS decorator). `Debug`, `Clone`, `Serialize`, `Deserialize`
+- **Struct literals**: `Reading { ... }`, type name required, all fields required, no constructor.
+  `impl Reading { fn new(...) -> Self }` convention (explained, not written)
+- **Integer types** (`i32`, `u8`, `usize`, `f64`...), type annotation vs literal suffix, inference from
+  later usage, no implicit numeric conversion (`as`, `From`)
+- **`String` vs `&str`** (error E0308): literal = `&'static str` = fat pointer (ptr + len) into the binary;
+  `String` = owned heap buffer (ptr + len + capacity), freed on drop. `.to_string()` allocates + copies.
+  The user understands this well now.
+- Borrow vs move in practice: `println!` borrows, `Json(result)` moves
+- `Debug` + `{:?}` mentioned but not used yet
 
-## Next step: stage 2 (already given to the user)
+## Next step: finish stage 2, then stage 3
 
-1. `cargo add serde --features derive`
-2. Define `#[derive(Serialize)] struct Reading { sensor: String, value: f64 }`
-3. Make a `sensor_routes() -> Router` function and `.nest("/api/sensors", sensor_routes())`
-4. Add `GET /latest` returning `Json<Reading>` with made-up values (`"kitchen"`, `21.5`)
-5. `curl http://localhost:3000/api/sensors/latest` → `{"sensor":"kitchen","value":21.5}`
-
-Expected stumbling block: `"kitchen"` is `&str`, the field is `String`, so use `.to_string()` / `String::from`.
-Good moment to explain owned vs borrowed text properly.
-
-After that, review the user's code, then move on to stage 3.
+1. Decide `/api/sensor` vs `/api/sensors` (plan uses `sensors`; plural is the REST convention)
+2. `cargo run` + `curl http://localhost:3000/api/sensors/latest` → `{"sensor":"abc","value":1.23}`
+3. Optional: add `Debug` to the derive and `println!("{:?}", result)` before `Json(result)`
+4. Review the code. Points to raise: `let result: Reading = Reading {...}` annotation is redundant;
+   could return `Json(Reading { ... })` directly; maybe try writing `Reading::new`.
+5. Start stage 3: several sensors, in-memory state (`Vec`/`HashMap`, `Arc<Mutex<_>>`, `State`, `Path`,
+   `Deserialize` for `POST /api/readings`). Good moment to explain why `Deserialize` + `String` fields
+   fit together (ties back to the "request buffer goes away" point).

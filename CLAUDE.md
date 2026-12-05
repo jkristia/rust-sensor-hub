@@ -16,6 +16,8 @@ and the exact next step.
 - Introduce Rust concepts just in time, as the project needs them. Start simple and split into
   modules/crates only when it starts to hurt.
 - Review the user's code when they finish a step: point out idiomatic improvements, briefly.
+- At the end of each session, write the user's questions and the explanations to
+  `docs/session-NN-<topic>.md` and add it to `docs/README.md`.
 - Keep `PLAN.md` up to date at the end of each session or stage: mark stages done, update
   "Current state", "Concepts covered" and "Next step".
 - Don't commit unless asked.
