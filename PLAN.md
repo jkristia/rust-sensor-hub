@@ -89,8 +89,8 @@ Session notes (questions + explanations) live in `docs/`, one file per session.
 1. Decide `/api/sensor` vs `/api/sensors` (plan uses `sensors`; plural is the REST convention)
 2. `cargo run` + `curl http://localhost:3000/api/sensors/latest` → `{"sensor":"abc","value":1.23}`
 3. Optional: add `Debug` to the derive and `println!("{:?}", result)` before `Json(result)`
-4. Review the code. Points to raise: `let result: Reading = Reading {...}` annotation is redundant;
-   could return `Json(Reading { ... })` directly; maybe try writing `Reading::new`.
+4. Review the code. Maybe try writing `Reading::new`. (Don't flag `let result: Reading = ...; Json(result)`:
+   the user prefers named, annotated result variables so they can set breakpoints and inspect values.)
 5. Start stage 3: several sensors, in-memory state (`Vec`/`HashMap`, `Arc<Mutex<_>>`, `State`, `Path`,
    `Deserialize` for `POST /api/readings`). Good moment to explain why `Deserialize` + `String` fields
    fit together (ties back to the "request buffer goes away" point).

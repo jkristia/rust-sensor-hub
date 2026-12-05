@@ -7,7 +7,7 @@ async fn main() {
     let app = Router::new()
         .route("/", get(hello))
         .route("/ping", get(pong))
-        .nest("/api/sensor", sensor_routes());
+        .nest("/api/sensors", sensor_routes());
     let listener = tokio::net::TcpListener::bind("localhost:3000")
         .await
         .unwrap();
@@ -21,19 +21,27 @@ async fn pong() -> &'static str {
     "pong"
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct Reading {
     sensor: String,
     value: f64,
+}
+
+impl Reading {
+    fn new(sensor: &str, value: f64) -> Self {
+        let reading: Reading = Reading {
+            sensor: sensor.to_string(),
+            value,
+        };
+        reading // instead of return reading;
+    }
 }
 
 fn sensor_routes() -> Router {
     Router::new().route("/latest", get(latest))
 }
 async fn latest() -> Json<Reading> {
-    let result: Reading = Reading {
-        sensor: "abc".to_string(),
-        value: 1.23,
-    };
+    let result: Reading = Reading::new("abc", 1.234);
+    println!("{:?} ", result);
     Json(result)
 }
