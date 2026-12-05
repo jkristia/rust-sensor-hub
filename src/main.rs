@@ -1,6 +1,6 @@
 mod models;
 mod routes;
-use axum::{Router, routing::get};
+use axum::Router;
 use routes::router;
 
 #[tokio::main]

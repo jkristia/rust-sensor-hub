@@ -1,0 +1,23 @@
+
+
+
+# curl -i -X POST http://localhost:3000/api/sensors \
+#   -H "Content-Type: application/json" \
+#   -d '{"sensor":"kitchen","value":21.5}'
+@host = http://localhost:3000
+
+### health
+GET {{host}}/health
+
+### ping
+GET {{host}}/ping
+
+###
+POST {{host}}/api/sensors
+Content-Type: application/json
+
+{
+    "sensorId":"kitchen",
+    "value":21.5,
+    "unitLocation": "west wing"
+}

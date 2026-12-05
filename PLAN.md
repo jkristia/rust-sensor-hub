@@ -55,32 +55,42 @@ sensor-hub/
 ## Current state (end of session 3, 2026-12-05)
 
 Stages 1, 2 and 4 are **done** (stage 4 was done before stage 3, because the user wanted structure
-early). Stage 3 is next.
+early). Stage 3: **3a done**, 3b next.
 
 ```
 src/
 ├── main.rs            # mod models; mod routes;  router(), bind, serve
 ├── models.rs          # mod reading;  pub use reading::Reading;
-├── models/reading.rs  # #[derive(Debug, Serialize)] pub struct Reading (private fields), pub fn new(&str, f64)
+├── models/reading.rs  # Reading: derive(Debug, Serialize, Deserialize), rename_all = "camelCase",
+│                      #   private fields sensor_id: String, unit_location: Option<String>, value: f64
+│                      #   pub fn new(sensor: &str, value: f64) (unit_location: None)
 ├── routes.rs          # mod health; mod sensors;  pub fn router(): merge(health_routes()), nest("/api/sensors", sensor_routes())
 └── routes/
-    ├── health.rs      # GET /health (returns a Reading, suggested: "ok"), GET /ping
-    └── sensors.rs     # GET /latest → /api/sensors/latest
+    ├── health.rs      # GET /health (returns a Reading; suggested: "ok"), GET /ping
+    └── sensors.rs     # GET /latest, POST / (create_readings: Json<Reading> → prints, returns "alrity")
+api.rest               # REST Client requests (health, ping, POST /api/sensors)
 ```
 
-Open review points at the end of session 3:
-- `main.rs`: unused `routing::get` import, and `Router::new().merge(router())` can be just `router()`
+- axum has the `macros` feature enabled (`#[axum::debug_handler]` on `create_readings`).
+- The POST stays at `POST /api/sensors` for now (user's choice). Revisit with `Path` in 3c
+  (`/api/sensors/{id}/readings` is an option).
+
+Small open review points:
+- `main.rs`: `Router::new().merge(router())` can be just `router()` (then `use axum::Router` goes too)
 - `routes.rs`: the comment at the top only mentions `sensors.rs`
-- `GET /` (hello) was removed with the split: intentional?
+- `reading.rs`: typo in the comment ("internale snake_Case")
 - `health()` returns a `Reading`; a plain `"ok"` would be more honest
+- The "break it" tests from 3a (no Content-Type, invalid JSON, wrong type, missing/extra field): not
+  confirmed done
 
 Tooling: VS Code debugging with CodeLLDB, `.vscode/launch.json` with `preLaunchTask: "cargo build"`
-(`.vscode/tasks.json`) so ⇧⌘F5 rebuilds. rust-analyzer runs clippy on save.
+(`.vscode/tasks.json`) so ⇧⌘F5 rebuilds. rust-analyzer runs clippy on save. REST Client with `api.rest`.
 
 User style: named, type-annotated result variables (for breakpoints). Don't flag them.
 
-Session notes live in `docs/`: one file per session, plus topic notes (`docs/visibility.md`,
-`docs/modules.md`) that grow across sessions. Add to the topic notes when new questions on those come up.
+Session notes live in `docs/`: one file per session, plus topic notes that grow across sessions
+(`visibility.md`, `modules.md`, `serde.md`, `axum-handlers.md`). Add to the topic notes when new questions
+on those come up.
 
 ### Concepts covered so far
 - cargo basics (`cargo new`, `cargo add`, `cargo run`), `Cargo.toml` ≈ `package.json`
@@ -114,19 +124,22 @@ Session notes live in `docs/`: one file per session, plus topic notes (`docs/vis
 - Combining route modules: one `pub fn router()` in `routes.rs`, `merge` (same level) vs `nest` (prefix)
 - Private fields + `pub fn new`; `derive` works with private fields (generated in the same module)
 - VS Code: CodeLLDB, `preLaunchTask` for rebuild on restart
+- **Extractors**: handler parameters (`Json<T>` in), destructuring `Json(reading)`; pass the handler
+  function, don't call it; calling an `async fn` returns a `Future`
+- "not a `Handler`" (E0277) debugging, `#[axum::debug_handler]`, cargo features (`-F macros`)
+- `Deserialize`, `for<'de> Deserialize<'de>` / `DeserializeOwned` → owned `String` fields
+- `Option<T>` (`Some`/`None`, no null), serde: missing → `None`, `skip_serializing_if`; `match`,
+  `if let`, `unwrap_or`, `.map` previewed
+- Naming conventions (`snake_case`, `PascalCase`, `SCREAMING_SNAKE_CASE`), `#[serde(rename_all = "camelCase")]`
 
-## Next step: stage 3
+## Next step: stage 3b
 
-Broken into small steps:
-
-0. Fix the open review points above (quick).
-1. **3a:** `POST /api/readings` that accepts a JSON `Reading` body and just prints it. Concepts:
-   extractors (handler parameters), `Json<T>` as input, `#[derive(Deserialize)]`, why `String` fields
-   (owned data outlives the request buffer), axum's automatic 400/415/422 on bad input, curl with `-X POST`.
-   Where does `/api/readings` go? Probably a new `routes/readings.rs`, merged or nested in `router()`.
-   Note: `Deserialize` works with private fields too (same reason as `Serialize`).
-2. **3b:** store readings in shared in-memory state: `HashMap<String, Reading>` (latest per sensor) in
-   `Arc<Mutex<_>>`, `.with_state()`, `State` extractor, extractor order (`Json` last).
-   Probably a new `state.rs`. Using `reading.sensor` as the map key from another module will hit the
-   private fields: a good moment for `pub` fields vs getters.
-3. **3c:** `GET /api/sensors` (list) and `GET /api/sensors/{id}/latest` with `Path`, `Option` → 404.
+0. Optional quick fixes from the review points above.
+1. **3b:** store readings in shared in-memory state: `HashMap<String, Reading>` (latest per sensor, keyed
+   by `sensor_id`) in `Arc<Mutex<_>>`, `.with_state()`, `State` extractor, extractor order (`Json` last).
+   Probably a new `state.rs`. Concepts: `Arc` (shared ownership across tasks), `Mutex` (one writer at a
+   time), why axum needs `Clone` state, `Router<S>` type change with `.with_state()` (ties back to "why
+   `route` takes `self`"). Using `reading.sensor_id` as the key from another module hits the private
+   fields: `pub` fields vs getters.
+2. **3c:** `GET /api/sensors` (list) and `GET /api/sensors/{id}/latest` with `Path`, `Option` → 404.
+   Revisit the POST URL (`/api/sensors/{id}/readings`?).

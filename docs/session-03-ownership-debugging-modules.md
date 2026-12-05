@@ -3,8 +3,9 @@
 Ownership and `self` in methods, setting up the VS Code debugger, `Debug` and printing, writing
 `Reading::new`, and splitting `main.rs` into modules.
 
-Two topics from this session have their own notes, which grow across sessions:
-[visibility.md](visibility.md) and [modules.md](modules.md).
+Several topics from this session have their own notes, which grow across sessions:
+[visibility.md](visibility.md), [modules.md](modules.md), [serde.md](serde.md) and
+[axum-handlers.md](axum-handlers.md).
 
 The questions I asked, and the answers.
 
@@ -467,3 +468,35 @@ Points from this session that were specific to the routes:
   sensor (`/api/sensors/{id}/...`) belongs in `sensors.rs`.
 - **Private fields still worked:** `Reading`'s fields stayed private, other modules use `pub fn new`,
   and `#[derive(Serialize)]` still works (see [visibility.md](visibility.md), section 2).
+
+---
+
+## 12. Step 3a: `POST` with a JSON body
+
+The first handler that takes input. The full explanations are in the topic notes; these were the
+questions.
+
+**"Should the POST not be on `/api/sensors` when I added it to `sensor_routes`?"** Yes: `.route("/", ...)`
+inside `sensor_routes()`, nested at `/api/sensors`, gives `POST /api/sensors`. Whether that's the best
+REST URL is a separate question ([axum-handlers.md](axum-handlers.md), section 4).
+
+**"What do I need to return, because it's complaining?"** The return type (`&'static str`) was fine. The
+bug was `post(create_readings(json))`: calling the handler instead of passing it
+([axum-handlers.md](axum-handlers.md), section 2).
+
+**"the trait `Handler<_, _>` is not implemented… no idea."** `Json<Reading>` needs
+`Reading: Deserialize`. axum only reports "not a handler"
+([axum-handlers.md](axum-handlers.md), section 3).
+
+**"Where do I add `#[axum::debug_handler]`?"** Directly above the handler function, after enabling
+axum's `macros` feature ([axum-handlers.md](axum-handlers.md), section 3).
+
+**"So I have to add `Deserialize`?"** Yes. And `for<'de> Deserialize<'de>` in the error is the reason the
+fields are `String` and not `&str` ([serde.md](serde.md), section 2).
+
+**"How do I make a field optional?"** `Option<T>`. serde turns a missing field into `None`
+([serde.md](serde.md), section 3). A reading without a value doesn't make sense, so `value` stays
+required and the optional field is `unit_location`.
+
+**"Camel, Pascal or snake case for fields?"** `snake_case` in Rust, and `#[serde(rename_all = "camelCase")]`
+for the JSON the Angular UI will see ([serde.md](serde.md), section 4).
