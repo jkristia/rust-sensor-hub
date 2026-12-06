@@ -13,6 +13,10 @@ GET {{host}}/health
 GET {{host}}/ping
 
 ###
+GET {{host}}/api/sensors
+
+
+###
 POST {{host}}/api/sensors
 Content-Type: application/json
 

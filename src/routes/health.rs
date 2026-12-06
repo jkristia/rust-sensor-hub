@@ -1,8 +1,8 @@
 use axum::{Json, Router, routing::get};
 
-use crate::models::Reading;
+use crate::{models::Reading, state::AppState};
 
-pub fn health_routes() -> Router {
+pub fn health_routes() -> Router<AppState> {
     Router::new()
         .route("/health", get(health))
         .route("/ping", get(ping))

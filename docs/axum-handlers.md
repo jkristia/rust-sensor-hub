@@ -30,7 +30,7 @@ async fn create_readings(Json(reading): Json<Reading>) -> &'static str {
 | Extractor | Gets | When |
 |---|---|---|
 | `Json<T>` | the request body, parsed (`T: Deserialize`) | session 3 |
-| `State<T>` | shared app data | stage 3b |
+| `State<T>` | shared app data (section 6) | session 4 |
 | `Path<T>` | `{id}` in the URL | stage 3c |
 | `Query<T>` | `?window=1h` | stage 8 |
 
@@ -130,3 +130,126 @@ Content-Type: application/json
 
 Ways to break it, to see axum's automatic rejections (no validation code written): remove the
 `Content-Type` header, send invalid JSON, a wrong type (`"value":"hot"`), a missing field, an extra field.
+
+What axum returns (plain text body):
+
+| What you sent | Status |
+|---|---|
+| no `Content-Type: application/json` | 415 Unsupported Media Type |
+| invalid JSON syntax | 400 Bad Request |
+| valid JSON, wrong shape (missing field, wrong type) | 422 Unprocessable Entity |
+| extra field | accepted: serde ignores it (`#[serde(deny_unknown_fields)]` would reject it) |
+
+### Custom error responses (planned: stage 6, right after 3c)
+
+Two ways, discussed in session 4:
+
+1. **Small version:** wrap the extractor in `Result`, and axum hands you the rejection instead of
+   answering itself:
+   ```rust
+   async fn create_readings(payload: Result<Json<Reading>, JsonRejection>) -> Response
+   ```
+   Then `match` on `Ok(Json(reading))` / `Err(rejection)`. The two branches return different types, which
+   pushes you to `impl IntoResponse` / `.into_response()`.
+2. **Proper version:** an `ApiError` enum with `impl IntoResponse for ApiError` (one JSON error shape
+   for everything), `From` conversions so `?` works, and a custom extractor
+   (`#[derive(FromRequest)]` with `rejection(ApiError)`) so handlers don't need the `Result` wrapper.
+
+Decision: do the proper version after 3c, when there's a second error case (404 for an unknown sensor id),
+so the enum has more than one variant.
+
+---
+
+## 6. Shared state: `AppState`, `.with_state()`, `State<T>`
+
+axum handlers are plain functions: they can't reach a global or inject a service. Instead, you give the
+router **one value** (the state), and any handler that asks for `State<T>` gets a clone of it. Because
+there's one slot, everything shared goes in one struct:
+
+```rust
+// state.rs
+#[derive(Clone)]
+pub struct AppState {
+    pub store: Arc<dyn ReadingStore>,
+}
+```
+
+≈ the `providers` in Angular's `app.config.ts`; `State<AppState>` in a parameter ≈ `inject(...)`.
+`AppState` does nothing itself: no logic, no locking. It carries the store to the handlers.
+
+```
+app()            builds it:  AppState::new(Arc::new(MemoryStore::default()))
+                 hands it to axum:  .with_state(state)
+                        │
+each request     axum clones AppState  (= clones the Arc = the same MemoryStore)
+                        │
+handler          State(state): State<AppState>   →   state.store.count()
+                                                          │
+MemoryStore      locks the Mutex, reads the HashMap  ◀────┘
+```
+
+- The state must be `Clone` (cloned per request) and `Send + Sync + 'static` (shared across threads).
+  Cloning is cheap because it's only an `Arc`. See [shared-state.md](shared-state.md).
+- **Extractor order:** `State` (and `Path`, `Query`) first, **`Json` last**, because `Json` consumes the
+  request body. `async fn create(State(state): State<AppState>, Json(r): Json<Reading>)`.
+- A **type on a field only describes the slot**, it doesn't fill it. `pub store: Arc<dyn ReadingStore>`
+  doesn't create an `Arc`: whoever builds the `AppState` does (`Arc::new(...)`), just as
+  `store: Map<…>` in a TS interface doesn't create a `Map`.
+
+### `Router<S>`: the error that explains it
+
+```
+error[E0308]: mismatched types
+ --> src/routes.rs:21:21
+   |
+21 |         .with_state(state)
+   |          ---------- ^^^^^ expected `()`, found `AppState`
+```
+
+`Router` is generic: **`Router<S>` = "a router whose handlers still need state of type `S`"**. Plain
+`Router` means `Router<()>` (a default type parameter, like `class Router<S = void>`): "needs no state".
+
+`health_routes()` and `sensor_routes()` returned `Router` (= `Router<()>`). `merge`/`nest` require all
+pieces to agree on `S`, so the combined router was `Router<()>`, and `with_state` takes **the state the
+router is missing**: `()`.
+
+Fix: every sub-router returns `Router<AppState>`, even `health_routes()`, which doesn't use the state
+(all pieces must agree). `app()` still returns plain `Router`, because `with_state` turns
+`Router<AppState>` ("missing an AppState") into `Router<()>` ("complete"), and `axum::serve` only takes a
+complete router.
+
+Why: forgetting `.with_state(...)` is a **compile error**, where Angular gives a runtime
+`NullInjectorError`. And `with_state` takes `self` and returns a *different type*, which a method that
+changes a value in place can't do (ties back to session 3, "why `route` takes `self`").
+
+---
+
+## 7. Several methods on one path
+
+```rust
+.route("/", get(get_readings).post(create_readings))
+```
+
+`get(...)` returns a `MethodRouter`, and `.post(...)` is a **method** on it, not the free function
+`routing::post`. So after this change the `use axum::routing::post` import is unused. (Two separate
+`.route("/", …)` lines with different methods would be merged too; chaining is the usual style.)
+
+---
+
+## 8. What a handler can return
+
+The return type must implement `IntoResponse`. A bare number doesn't: axum can't guess text vs JSON or
+the content type.
+
+| Return type | Body | Content-Type |
+|---|---|---|
+| `&'static str` / `String` | `5` | `text/plain` |
+| `Json<i64>` → `Json(len)` | `5` | `application/json` |
+| `Json<SomeStruct>` | `{"count":5}` | `application/json` |
+
+For the Angular UI, `Json` is better: `HttpClient` parses it as a number, where `text/plain` needs
+`responseType: 'text'`. A struct (`{"count": 5}`) is the most extensible.
+
+**Gotcha seen in session 4:** `Json(len).to_string()` with return type `String` compiles, but returns
+**text**, not JSON. `Json<T>` implements `Deref` to `T`, so `.to_string()` goes through to the `i64`, and
+the `Json` wrapper does nothing. To return JSON, the return type itself must be `Json<i64>`.

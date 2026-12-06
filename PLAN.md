@@ -40,10 +40,10 @@ sensor-hub/
 |---|-------|---------------|--------|
 | 1 | Hello world: `GET /` and `GET /ping` return text | cargo, axum basics, async, `unwrap`, `&'static str` | ✅ done |
 | 2 | JSON: `Reading` struct, `GET /api/sensors/latest`, route grouping with `nest` | structs, serde derive, `String` vs `&str`, `Json<T>`, `merge`/`nest` | ✅ done |
-| 3 | Several sensors, in-memory state: `POST /api/readings`, `GET /api/sensors`, `GET /api/sensors/{id}/latest` | `Vec`, `HashMap`, shared state `Arc<Mutex<_>>`, axum `State` and `Path` extractors, `Deserialize` | 🔶 next |
+| 3 | Several sensors, in-memory state: `POST /api/readings`, `GET /api/sensors`, `GET /api/sensors/{id}/latest` | `Vec`, `HashMap`, shared state `Arc<Mutex<_>>`, axum `State` and `Path` extractors, `Deserialize`, traits + `dyn` | 🔶 3a, 3b done (store wired, count only) |
 | 4 | Split into modules (`routes/`, `models.rs`) | `mod`, `pub`, file layout | ✅ done early (session 3) |
 | 5 | Mock sensors as background tasks (kitchen, bedroom, outside, cpu…) | `tokio::spawn`, intervals, `trait Sensor`, generics, `rand` | |
-| 6 | Error handling: replace `unwrap`, proper HTTP errors | `Result`, `?`, custom error enum, `impl IntoResponse`, `thiserror` | |
+| 6 | Error handling: replace `unwrap`, proper HTTP errors, custom JSON rejections | `Result`, `?`, custom error enum, `impl IntoResponse`, `thiserror`, `FromRequest` | do right after 3c (user wants it) |
 | 7 | SQLite persistence for historical data | sqlx, migrations, async DB, timestamps (`chrono`/`time`) | |
 | 8 | Queries: history, min/max/avg over a window (`?window=1h`) | `Query` extractor, iterators, `Option` | |
 | 9 | Angular UI: list sensors, latest values, history chart | CORS (`tower-http`), API design | |
@@ -52,42 +52,52 @@ sensor-hub/
 | 12 | Logging/config | `tracing`, env config | |
 | ⭐ | Pico W real sensor / deploy server to a Pi | embedded `no_std`, embassy, cross-compiling | stretch |
 
-## Current state (end of session 3, 2026-12-05)
+## Current state (end of session 4, 2026-12-06)
 
-Stages 1, 2 and 4 are **done** (stage 4 was done before stage 3, because the user wanted structure
-early). Stage 3: **3a done**, 3b next.
+Stages 1, 2 and 4 are **done**. Stage 3: **3a and 3b done** (store exists and is wired in; only `count`
+so far). Next is filling the store (see "Next step").
 
 ```
 src/
-├── main.rs            # mod models; mod routes;  routes::app(), bind, serve
+├── main.rs            # mod models; mod routes; mod state; mod storage;  routes::app(), bind, serve
 ├── models.rs          # mod reading;  pub use reading::Reading;
 ├── models/reading.rs  # Reading: derive(Debug, Serialize, Deserialize), rename_all = "camelCase",
 │                      #   private fields sensor_id: String, unit_location: Option<String>, value: f64
-│                      #   pub fn new(sensor: &str, value: f64) (unit_location: None)
-├── routes.rs          # mod health; mod sensors;  pub fn app(): merge(health_routes()), nest("/api/sensors", sensor_routes())
+│                      #   pub fn new(sensor: &str, value: f64)
+├── state.rs           # #[derive(Clone)] AppState { pub store: Arc<dyn ReadingStore> }, AppState::new(store)
+├── storage.rs         # mod memory; mod storage_trait;  pub use MemoryStore, ReadingStore
+├── storage/
+│   ├── storage_trait.rs  # pub trait ReadingStore: Send + Sync { fn count(&self) -> i64; }
+│   └── memory.rs         # MemoryStore { readings: Arc<Mutex<HashMap<String, Reading>>> }
+│                         #   derive(Debug, Clone, Default); impl ReadingStore (scoped lock, try_from)
+├── routes.rs          # app(): builds AppState(Arc::new(MemoryStore::default())), merge/nest, .with_state
 └── routes/
-    ├── health.rs      # GET /health (returns a Reading; suggested: "ok"), GET /ping
-    └── sensors.rs     # GET /latest, POST / (create_readings: Json<Reading> → prints, returns "alrity")
-api.rest               # REST Client requests (health, ping, POST /api/sensors)
+    ├── health.rs      # -> Router<AppState>; GET /health (returns a Reading), GET /ping
+    └── sensors.rs     # -> Router<AppState>; GET /latest (dummy), GET / (get_readings: count),
+                       #   POST / (create_readings: prints, returns "alrity", doesn't store yet)
+api.rest               # REST Client requests
 ```
 
-- axum has the `macros` feature enabled (`#[axum::debug_handler]` on `create_readings`).
-- The POST stays at `POST /api/sensors` for now (user's choice). Revisit with `Path` in 3c
-  (`/api/sensors/{id}/readings` is an option).
-
-Open points:
+Open points / clean-ups (mention at the start of next session):
+- `MemoryStore` still has the inner `Arc` and derives `Clone`. Redundant now that `AppState` holds
+  `Arc<dyn ReadingStore>` (explained, user hasn't changed it yet).
+- `get_readings` returns `Json(len).to_string()` as `String` → sends text, not JSON (Deref gotcha).
+  Should be `-> Json<…>`. Will change anyway when it returns the list.
 - `health()` returns a `Reading`. The user plans a proper status struct for it later.
-- The "break it" tests from 3a (no Content-Type, invalid JSON, wrong type, missing/extra field): not
-  confirmed done
+- The user did the "break it" tests from 3a. ✅
+- Stage 6 (custom errors / JSON rejections) right after 3c: user asked for it.
 
 Tooling: VS Code debugging with CodeLLDB, `.vscode/launch.json` with `preLaunchTask: "cargo build"`
 (`.vscode/tasks.json`) so ⇧⌘F5 rebuilds. rust-analyzer runs clippy on save. REST Client with `api.rest`.
 
-User style: named, type-annotated result variables (for breakpoints). Don't flag them.
+User style: named, type-annotated result variables (for breakpoints). Don't flag them. Likes explicit
+"constructors" (`AppState::new`). Session 4 was frustrating at the wiring step (too many changes at once):
+break multi-file changes into one-change-at-a-time steps with the expected result after each.
 
 Session notes live in `docs/`: one file per session, plus topic notes that grow across sessions
-(`visibility.md`, `modules.md`, `serde.md`, `axum-handlers.md`). Add to the topic notes when new questions
-on those come up.
+(`visibility.md`, `modules.md`, `serde.md`, `axum-handlers.md`, `shared-state.md`, `traits.md`). Add to
+the topic notes when new questions on those come up. The user treats `docs/` as running notes and doesn't
+read them in between; a clean-up/restructure will be requested at some point.
 
 ### Concepts covered so far
 - cargo basics (`cargo new`, `cargo add`, `cargo run`), `Cargo.toml` ≈ `package.json`
@@ -128,14 +138,48 @@ on those come up.
 - `Option<T>` (`Some`/`None`, no null), serde: missing → `None`, `skip_serializing_if`; `match`,
   `if let`, `unwrap_or`, `.map` previewed
 - Naming conventions (`snake_case`, `PascalCase`, `SCREAMING_SNAKE_CASE`), `#[serde(rename_all = "camelCase")]`
+- **Storage vs state** (session 4): `storage/` owns data + access (≈ repository / Angular service);
+  `AppState` only carries shared things to handlers (≈ `providers`)
+- **`Arc` / `Mutex`** (see `docs/shared-state.md`): shared ownership + one-at-a-time access; `lock()` →
+  `LockResult` → `unwrap()` → `MutexGuard` (RAII, `Deref`); poisoning; scoped locks with a block; std
+  `Mutex` not reentrant (deadlock); helpers take `&mut HashMap` instead of locking; interior mutability
+  (`&self` methods that write); don't double-wrap in `Arc`
+- **`Send` / `Sync`** auto traits; `dyn` hides them → supertrait `trait ReadingStore: Send + Sync`
+- **Traits** (see `docs/traits.md`): `trait` + `impl Trait for Type`, no `pub` on trait methods,
+  `Default` (derive works down the fields), `dyn Trait` behind `Arc`, automatic `Arc<T>` → `Arc<dyn Trait>`,
+  composition root in `app()`, `dyn` vs generics; async traits deferred to stage 7 (`async-trait`)
+- **axum state** (see `docs/axum-handlers.md` §6): `Router<S>` = "still needs state S", `Router` =
+  `Router<()>`, `.with_state()` changes the type, all merged/nested routers must agree on `S`;
+  extractor order (`Json` last); `extract::State` import; `get(a).post(b)`
+- `IntoResponse`: numbers don't implement it; `String` vs `Json<i64>`; `Json(x).to_string()` gotcha (Deref)
+- `usize` (in-memory sizes) vs fixed-width `i64` at boundaries; `as` vs `i64::try_from`
+- Inline format args `{len}`, `{len:?}` (plain identifiers only); `_name` silences unused warnings
+- File/module names: `snake_case`, no hyphens, named after content, siblings via the parent (`super::`)
 
-## Next step: stage 3b
 
-1. **3b:** store readings in shared in-memory state: `HashMap<String, Reading>` (latest per sensor, keyed
-   by `sensor_id`) in `Arc<Mutex<_>>`, `.with_state()`, `State` extractor, extractor order (`Json` last).
-   Probably a new `state.rs`. Concepts: `Arc` (shared ownership across tasks), `Mutex` (one writer at a
-   time), why axum needs `Clone` state, `Router<S>` type change with `.with_state()` (ties back to "why
-   `route` takes `self`"). Using `reading.sensor_id` as the key from another module hits the private
-   fields: `pub` fields vs getters.
-2. **3c:** `GET /api/sensors` (list) and `GET /api/sensors/{id}/latest` with `Path`, `Option` → 404.
-   Revisit the POST URL (`/api/sensors/{id}/readings`?).
+
+## Next step: fill the store (rest of stage 3b), then 3c
+
+User's goal for next session: **post multiple readings and return the list of readings from
+`get_readings`** (`GET /api/sensors`).
+
+Design question to settle first (ask the user):
+- Does "the list" mean the **latest reading per sensor** (keep `HashMap<String, Reading>`, list =
+  `.values()`) or **every reading posted** (history: `Vec<Reading>`, or `HashMap<String, Vec<Reading>>`)?
+  History is closer to stage 7 (SQLite), latest-per-sensor matches `GET /api/sensors/{id}/latest`.
+- "Post multiple": one request with an array (`Json<Vec<Reading>>`) or many single posts? Both are easy.
+
+Steps and concepts:
+1. Trait: `fn insert(&self, reading: Reading)` (interior mutability, `&self`) and
+   `fn all(&self) -> Vec<Reading>` (or `list`).
+2. Keying by `sensor_id` from `memory.rs` hits the private field → `pub fn sensor_id(&self) -> &str`
+   getter vs `pub` field. Borrow-then-move: get/clone the key **before** moving `reading` into the map.
+3. Returning readings from behind the lock: can't return references into locked data (the guard is
+   dropped) → return owned values → `#[derive(Clone)]` on `Reading`, `.values().cloned().collect()`
+   (first iterators).
+4. `create_readings` gets `State` (first, `Json` last), calls `insert`. `get_readings` returns
+   `Json<Vec<Reading>>`.
+5. Clean-ups above (inner `Arc`, `Json` gotcha).
+
+Then **3c:** `GET /api/sensors/{id}/latest` with `Path`, `Option` → 404, revisit the POST URL
+(`/api/sensors/{id}/readings`?). Then **stage 6** (errors).

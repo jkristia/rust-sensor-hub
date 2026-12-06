@@ -22,13 +22,33 @@ src/
 `main.rs` has no handlers: it declares `mod models; mod routes;`, calls `routes::app()`, binds and
 serves.
 
+Added in session 4:
+
+```
+├── state.rs           # AppState { store: Arc<dyn ReadingStore> }: wiring only
+├── storage.rs         # mod memory; mod storage_trait;  pub use …MemoryStore, …ReadingStore
+└── storage/
+    ├── storage_trait.rs   # pub trait ReadingStore: Send + Sync
+    └── memory.rs          # MemoryStore (Mutex<HashMap<String, Reading>>), impl ReadingStore
+```
+
 Planned additions, each file with one job:
 
 ```
-├── state.rs           # AppState (the shared HashMap)
-├── error.rs           # AppError + IntoResponse
-└── db.rs / db/        # SQLite
+├── error.rs           # ApiError + IntoResponse (stage 6)
+└── storage/sqlite.rs  # SqliteStore, impl ReadingStore (stage 7)
 ```
+
+### Storage vs state: two layers (session 4)
+
+- **Storage** (`storage/`) owns the data and how to read/write it: a `HashMap` behind a `Mutex` today,
+  SQL tomorrow. ≈ a C# repository, or an Angular service wrapping `HttpClient` so components never see
+  HTTP. Handlers never see `Mutex` or SQL.
+- **State** (`state.rs`) is the bag of shared things axum hands to every handler: the store now, later
+  maybe config or a broadcast channel. ≈ the `providers` in `app.config.ts`. It doesn't query anything.
+
+Named `storage` (not `access`/`db`) to match the planned `storage` crate. In stage 11 it can move out
+with almost no changes. `state.rs` sits at the root next to `main.rs`/`routes.rs` because it's app wiring.
 
 The code is organized by **layer** (`models/`, `routes/`), not by **feature** (`sensors/` with
 model + routes + storage). It's the same choice as Angular feature modules versus "all services in one
@@ -161,6 +181,31 @@ without any `use`. The `use` just shortens it to `Reading`.
 
 In TS terms, `mod` has no equivalent (the file system *is* the tree); `use` ≈ `import`.
 
+### Not at the root: in the parent (session 4)
+
+"So even files in the same folder still need to be declared at the root module?" No, in the **parent
+module**. Each module declares its own children:
+
+```
+main.rs          mod storage;          ← main declares storage
+└── storage.rs   mod memory;           ← storage declares its children
+    │            mod storage_trait;
+    ├── storage/memory.rs
+    └── storage/storage_trait.rs
+```
+
+`main.rs` doesn't know (and shouldn't) what's inside `storage`. Being in the same folder doesn't connect
+`memory.rs` and `storage_trait.rs` either: they're **siblings**, and they reach each other through the
+parent, `super::ReadingStore` ("up one level to `storage`, then `ReadingStore`") or
+`crate::storage::ReadingStore`.
+
+TS comparison: as if every folder had an `index.ts`, and a file only became part of the build if its
+folder's `index.ts` mentioned it.
+
+**Symptom seen in session 4:** a new `storage_trait.rs` existed, but VS Code wouldn't offer it as an
+import. `storage.rs` had no `mod storage_trait;`, so the compiler never read the file. Once the `mod`
+line is there, the quick fix offers the import.
+
 ### Mistake to avoid: `mod` to "import"
 
 ```rust
@@ -211,6 +256,20 @@ Two ways to lay out a module with children:
 
 Both do the same thing. The newer style avoids having many editor tabs all called `mod.rs`. Choose one
 style and use it everywhere.
+
+---
+
+## 5b. File names: `snake_case`, named after the content
+
+- **No hyphens.** A file name becomes a module name, which must be an identifier: `storage-trait.rs`
+  can't be declared (`mod storage-trait;` doesn't parse). Use `storage_trait.rs`.
+- **No kind suffixes.** Rust has no `.interface.ts`/`.service.ts` convention. The idiomatic name is what's
+  inside (`reading_store.rs` for the `ReadingStore` trait). This project uses `storage_trait.rs`, which
+  works just as well.
+- **Avoid `storage/storage.rs`.** Clippy flags a module with the same name as its parent
+  (`module_inception`).
+- Thanks to re-exports (section 7), the file name is internal: outside code writes
+  `crate::storage::ReadingStore` whatever the file is called.
 
 ---
 
