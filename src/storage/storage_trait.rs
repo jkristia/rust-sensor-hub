@@ -1,6 +1,11 @@
 //  define the interface / trait for the storage
 
+use crate::models::Reading;
+
 // Send + Sync: every store must be safe to share across threads (axum gives each request a clone of the state)
 pub trait ReadingStore: Send + Sync {
+    // keep count even if not used
     fn count(&self) -> i64;
+    fn insert(&self, sensor: Reading);
+    fn all(&self) -> Vec<Reading>;
 }

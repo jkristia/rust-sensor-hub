@@ -21,4 +21,16 @@ impl ReadingStore for MemoryStore {
         }; // lock released
         count // return 
     }
+    fn insert(&self, sensor: Reading) {
+        let id = sensor.sensor_id().to_string();
+        let result = self.readings.lock();
+        let mut map = result.unwrap();
+        map.insert(id, sensor);
+    }
+    fn all(&self) -> Vec<Reading> {
+        let result = self.readings.lock();
+        let map = result.unwrap();
+        //
+        map.values().cloned().collect()
+    }
 }

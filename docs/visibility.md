@@ -103,3 +103,30 @@ impl Reading {
 
 Only make visible what the compiler requires. When other modules need to **read** `reading.sensor`
 (for example to use it as a `HashMap` key), the choice is `pub` fields or getter methods.
+
+---
+
+## 3. Private field: `pub` or a getter? (session 5)
+
+`memory.rs` needs `sensor_id` as the map key. Both choices are idiomatic:
+
+- **`pub` field:** normal for plain data types (DTOs, configs, JSON shapes) where any combination of
+  values is valid. Rust has no properties, so a public field doesn't lock you in the way it would in C#.
+  Downside: once all fields are `pub`, anyone can build a `Reading { ... }` literal and skip `new`.
+- **Getter:** when the type has rules to protect ("never empty") or shouldn't change after creation.
+  Convention: named after the field, **no `get_` prefix**, returning a borrow:
+  `pub fn sensor_id(&self) -> &str`. A field and a method can share a name; call it as
+  `reading.sensor_id()`. Only add getters for fields you actually need outside.
+
+**Chosen:** a getter, to keep the private-fields-plus-`new` design. Why it returns `&str` and not
+`String`: [ownership-borrowing.md](ownership-borrowing.md), section 2.
+
+### "method `sensor_id` is never used", but I call it
+
+The call was inside `MemoryStore::insert`, and nothing called `insert` yet. Dead-code analysis starts at
+`main` and follows calls. Unreachable code makes everything only *it* uses unreachable too. Wiring
+`insert` into the handler fixed both warnings.
+
+`pub` doesn't silence this in a **binary** crate (`main.rs`): nobody outside the crate can call it, so the
+compiler checks every use. In a **library** crate, `pub` items are never reported as unused (a dependent
+crate might use them). That difference shows up in stage 11 (workspace).

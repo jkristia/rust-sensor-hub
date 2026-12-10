@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")] // JSON in camelCase, internally snake_Case
 pub struct Reading {
     sensor_id: String,
@@ -16,5 +16,9 @@ impl Reading {
             value,
         };
         reading // instead of return reading;
+    }
+    pub fn sensor_id(&self) -> &str {
+        // return a borrowed field (a pointer, not a copy)
+        &self.sensor_id
     }
 }

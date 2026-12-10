@@ -40,7 +40,7 @@ sensor-hub/
 |---|-------|---------------|--------|
 | 1 | Hello world: `GET /` and `GET /ping` return text | cargo, axum basics, async, `unwrap`, `&'static str` | ✅ done |
 | 2 | JSON: `Reading` struct, `GET /api/sensors/latest`, route grouping with `nest` | structs, serde derive, `String` vs `&str`, `Json<T>`, `merge`/`nest` | ✅ done |
-| 3 | Several sensors, in-memory state: `POST /api/readings`, `GET /api/sensors`, `GET /api/sensors/{id}/latest` | `Vec`, `HashMap`, shared state `Arc<Mutex<_>>`, axum `State` and `Path` extractors, `Deserialize`, traits + `dyn` | 🔶 3a, 3b done (store wired, count only) |
+| 3 | Several sensors, in-memory state: `POST /api/readings`, `GET /api/sensors`, `GET /api/sensors/{id}/latest` | `Vec`, `HashMap`, shared state `Arc<Mutex<_>>`, axum `State` and `Path` extractors, `Deserialize`, traits + `dyn` | 🔶 3a, 3b done; 3c next |
 | 4 | Split into modules (`routes/`, `models.rs`) | `mod`, `pub`, file layout | ✅ done early (session 3) |
 | 5 | Mock sensors as background tasks (kitchen, bedroom, outside, cpu…) | `tokio::spawn`, intervals, `trait Sensor`, generics, `rand` | |
 | 6 | Error handling: replace `unwrap`, proper HTTP errors, custom JSON rejections | `Result`, `?`, custom error enum, `impl IntoResponse`, `thiserror`, `FromRequest` | do right after 3c (user wants it) |
@@ -52,52 +52,57 @@ sensor-hub/
 | 12 | Logging/config | `tracing`, env config | |
 | ⭐ | Pico W real sensor / deploy server to a Pi | embedded `no_std`, embassy, cross-compiling | stretch |
 
-## Current state (end of session 4, 2026-12-06)
+## Current state (end of session 5, 2026-12-10)
 
-Stages 1, 2 and 4 are **done**. Stage 3: **3a and 3b done** (store exists and is wired in; only `count`
-so far). Next is filling the store (see "Next step").
+Stages 1, 2 and 4 are **done**. Stage 3: **3a and 3b done**. The store keeps the **latest reading per
+sensor** (`HashMap<String, Reading>` keyed by `sensor_id`; posting the same sensor again replaces it).
+`POST /api/sensors` stores a reading and returns 201, `GET /api/sensors` returns the list as JSON.
+Next is 3c (see "Next step").
 
 ```
 src/
 ├── main.rs            # mod models; mod routes; mod state; mod storage;  routes::app(), bind, serve
 ├── models.rs          # mod reading;  pub use reading::Reading;
-├── models/reading.rs  # Reading: derive(Debug, Serialize, Deserialize), rename_all = "camelCase",
+├── models/reading.rs  # Reading: derive(Debug, Serialize, Deserialize, Clone), rename_all = "camelCase",
 │                      #   private fields sensor_id: String, unit_location: Option<String>, value: f64
-│                      #   pub fn new(sensor: &str, value: f64)
+│                      #   pub fn new(sensor: &str, value: f64), pub fn sensor_id(&self) -> &str
 ├── state.rs           # #[derive(Clone)] AppState { pub store: Arc<dyn ReadingStore> }, AppState::new(store)
 ├── storage.rs         # mod memory; mod storage_trait;  pub use MemoryStore, ReadingStore
 ├── storage/
-│   ├── storage_trait.rs  # pub trait ReadingStore: Send + Sync { fn count(&self) -> i64; }
-│   └── memory.rs         # MemoryStore { readings: Arc<Mutex<HashMap<String, Reading>>> }
-│                         #   derive(Debug, Clone, Default); impl ReadingStore (scoped lock, try_from)
+│   ├── storage_trait.rs  # pub trait ReadingStore: Send + Sync { count, insert(&self, Reading), all -> Vec<Reading> }
+│   └── memory.rs         # MemoryStore { readings: Mutex<HashMap<String, Reading>> }, derive(Debug, Default)
+│                         #   insert: key = sensor_id().to_string() before the move; all: values().cloned().collect()
 ├── routes.rs          # app(): builds AppState(Arc::new(MemoryStore::default())), merge/nest, .with_state
 └── routes/
     ├── health.rs      # -> Router<AppState>; GET /health (returns a Reading), GET /ping
-    └── sensors.rs     # -> Router<AppState>; GET /latest (dummy), GET / (get_readings: count),
-                       #   POST / (create_readings: prints, returns "alrity", doesn't store yet)
-api.rest               # REST Client requests
+    └── sensors.rs     # -> Router<AppState>; GET /latest (dummy), GET / (get_all_readings -> Json<Vec<Reading>>),
+                       #   POST / (create_reading: State + Json, store.insert, -> StatusCode::CREATED)
+api.rest               # REST Client requests (seed kitchen, livingroom; list)
 ```
 
 Open points / clean-ups (mention at the start of next session):
-- `MemoryStore` still has the inner `Arc` and derives `Clone`. Redundant now that `AppState` holds
-  `Arc<dyn ReadingStore>` (explained, user hasn't changed it yet).
-- `get_readings` returns `Json(len).to_string()` as `String` → sends text, not JSON (Deref gotcha).
-  Should be `-> Json<…>`. Will change anyway when it returns the list.
+- `count()` is unused now (dead-code warning). User left a comment "keep count even if not used". Delete
+  it, or use it later (e.g. a status endpoint).
+- Locks use `.unwrap()`. `.expect("readings lock poisoned")` is the idiomatic version (explained, optional).
+- `GET /api/sensors/latest` is still the dummy handler. 3c replaces it with `/{id}/latest`.
 - `health()` returns a `Reading`. The user plans a proper status struct for it later.
-- The user did the "break it" tests from 3a. ✅
+- Done since session 4: inner `Arc` and `Clone` removed from `MemoryStore`; the `Json(len).to_string()`
+  gotcha is gone (returns `Json<Vec<Reading>>`).
 - Stage 6 (custom errors / JSON rejections) right after 3c: user asked for it.
 
 Tooling: VS Code debugging with CodeLLDB, `.vscode/launch.json` with `preLaunchTask: "cargo build"`
 (`.vscode/tasks.json`) so ⇧⌘F5 rebuilds. rust-analyzer runs clippy on save. REST Client with `api.rest`.
 
 User style: named, type-annotated result variables (for breakpoints). Don't flag them. Likes explicit
-"constructors" (`AppState::new`). Session 4 was frustrating at the wiring step (too many changes at once):
-break multi-file changes into one-change-at-a-time steps with the expected result after each.
+"constructors" (`AppState::new`). Break multi-file changes into one-change-at-a-time steps with the
+expected compile result after each (worked well in session 5). Asks "why" a lot, especially about cost
+(copies, allocations): answer with what happens in memory.
 
 Session notes live in `docs/`: one file per session, plus topic notes that grow across sessions
-(`visibility.md`, `modules.md`, `serde.md`, `axum-handlers.md`, `shared-state.md`, `traits.md`). Add to
-the topic notes when new questions on those come up. The user treats `docs/` as running notes and doesn't
-read them in between; a clean-up/restructure will be requested at some point.
+(`visibility.md`, `modules.md`, `serde.md`, `axum-handlers.md`, `shared-state.md`, `traits.md`,
+`ownership-borrowing.md`, `iterators.md`). Add to the topic notes when new questions on those come up.
+The user treats `docs/` as running notes and doesn't read them in between; a clean-up/restructure will be
+requested at some point.
 
 ### Concepts covered so far
 - cargo basics (`cargo new`, `cargo add`, `cargo run`), `Cargo.toml` ≈ `package.json`
@@ -155,31 +160,39 @@ read them in between; a clean-up/restructure will be requested at some point.
 - `usize` (in-memory sizes) vs fixed-width `i64` at boundaries; `as` vs `i64::try_from`
 - Inline format args `{len}`, `{len:?}` (plain identifiers only); `_name` silences unused warnings
 - File/module names: `snake_case`, no hyphens, named after content, siblings via the parent (`super::`)
+- **Getters vs `pub` fields** (session 5): no `get_` prefix, return a borrow (`&str`); `pub` fields fine
+  for DTOs; `///` doc comments
+- **Borrows** (see `docs/ownership-borrowing.md`): `&str` = checked pointer (ptr + len, read-only,
+  lifetime-checked); E0597 (does not live long enough); lifetime elision; deref coercion `&String` → `&str`;
+  `as_`/`to_`/`into_` naming
+- **Storing needs ownership**: map owns its keys → clone the key before moving the value in (E0308,
+  E0505, partial move E0382); reading → borrow, storing → own
+- Moves are cheap (`Vec`/`String` = 3 words); deep copies only where written (`.clone()`, `.cloned()`,
+  `.to_string()`); `Arc<T>` to make clones cheap
+- `let mut` ≈ TS `let`; E0596; `Deref` vs `DerefMut` on the guard; temporaries dropped at `;`
+- `unwrap` docs on hover vs real warnings; `expect("…")` for locks; poisoning
+- Dead-code analysis follows reachability from `main`; `pub` doesn't count in a binary crate
+- **Return types**: `StatusCode`, `(StatusCode, Json<T>)`, `Vec<u8>`; `Vec<Reading>` isn't
+  `IntoResponse` (E0277); POST → 201/204, status says success, error bodies later
+- `StatusCode` = newtype struct + associated consts generated by `macro_rules!`; why not an enum
+- **Iterators** (see `docs/iterators.md`): `values().cloned().collect()`, lazy adapters, `collect` from
+  the return type; E0599 "`Cloned<…>` is not an iterator" = conditional impl not met → `derive(Clone)`
 
+## Next step: 3c, `GET /api/sensors/{id}/latest`
 
+Steps and concepts (one change at a time, expected compile result after each):
+1. Trait: `fn latest(&self, sensor_id: &str) -> Option<Reading>` (or `get`). Borrowed `&str` param: the
+   lookup only reads (ties back to the session 5 getter discussion). `HashMap::get` accepts `&str` for a
+   `String` key.
+2. `memory.rs`: `map.get(id)` returns `Option<&Reading>` → `.cloned()` → `Option<Reading>`
+   (`Option` has `cloned()` too, same reason as `all()`).
+3. Route `/{id}/latest` (axum 0.8 `{id}` syntax), handler with `Path(id): Path<String>` (State first).
+   Remove the dummy `/latest` route.
+4. Return type: `Option<Json<Reading>>` doesn't give a 404 by itself → `Result<Json<Reading>, StatusCode>`
+   with `match` / `.ok_or(StatusCode::NOT_FOUND)` / `.map(Json)`. First `Result` in a handler, natural
+   lead-in to stage 6.
+5. Revisit the POST URL (`/api/sensors/{id}/readings`?) and whether to echo the created reading
+   (`(StatusCode::CREATED, Json(...))`, clone before insert).
+6. Decide on `count()` (delete or use).
 
-## Next step: fill the store (rest of stage 3b), then 3c
-
-User's goal for next session: **post multiple readings and return the list of readings from
-`get_readings`** (`GET /api/sensors`).
-
-Design question to settle first (ask the user):
-- Does "the list" mean the **latest reading per sensor** (keep `HashMap<String, Reading>`, list =
-  `.values()`) or **every reading posted** (history: `Vec<Reading>`, or `HashMap<String, Vec<Reading>>`)?
-  History is closer to stage 7 (SQLite), latest-per-sensor matches `GET /api/sensors/{id}/latest`.
-- "Post multiple": one request with an array (`Json<Vec<Reading>>`) or many single posts? Both are easy.
-
-Steps and concepts:
-1. Trait: `fn insert(&self, reading: Reading)` (interior mutability, `&self`) and
-   `fn all(&self) -> Vec<Reading>` (or `list`).
-2. Keying by `sensor_id` from `memory.rs` hits the private field → `pub fn sensor_id(&self) -> &str`
-   getter vs `pub` field. Borrow-then-move: get/clone the key **before** moving `reading` into the map.
-3. Returning readings from behind the lock: can't return references into locked data (the guard is
-   dropped) → return owned values → `#[derive(Clone)]` on `Reading`, `.values().cloned().collect()`
-   (first iterators).
-4. `create_readings` gets `State` (first, `Json` last), calls `insert`. `get_readings` returns
-   `Json<Vec<Reading>>`.
-5. Clean-ups above (inner `Arc`, `Json` gotcha).
-
-Then **3c:** `GET /api/sensors/{id}/latest` with `Path`, `Option` → 404, revisit the POST URL
-(`/api/sensors/{id}/readings`?). Then **stage 6** (errors).
+Then **stage 6** (errors: `ApiError` enum, `impl IntoResponse`, custom JSON rejections, `thiserror`).

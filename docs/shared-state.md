@@ -200,3 +200,49 @@ AppState ──Arc──▶ MemoryStore { Mutex<HashMap> }         (one of each)
 
 `Clone` on the store then becomes a misleading promise and can go. `Default` stays, because that's how
 `app()` builds it.
+
+---
+
+## 8. Writing through the guard, `unwrap` vs `expect`, and getting data out (session 5)
+
+### "`unwrap` is discouraged"?
+
+Hovering `unwrap()` shows: *"Because this function may panic, its use is generally discouraged…"*. That's
+the **std documentation** of `Result::unwrap`, shown by rust-analyzer. It's not a warning about your code
+(a warning would be a squiggle and appear in the Problems panel).
+
+For a mutex lock, panicking is the right reaction: poisoning means another thread already crashed
+mid-update, and there's no sensible recovery inside `insert`. The options:
+
+| Option | Code | When |
+|---|---|---|
+| `unwrap()` | `self.readings.lock().unwrap()` | Fine for locks. Generic panic message. |
+| `expect("…")` | `self.readings.lock().expect("readings lock poisoned")` | Same, but says *what* failed. The idiomatic choice. |
+| Recover | `self.readings.lock().unwrap_or_else(\|e\| e.into_inner())` | Ignore the poisoning, use the data anyway. Rarely worth it. |
+
+The advice *does* apply to recoverable errors (bad input, missing sensor, DB failure): those become
+`Result` + `?` in stage 6.
+
+### E0596: `let mut guard`
+
+```
+error[E0596]: cannot borrow `guard` as mutable, as it is not declared as mutable
+28 |         guard.insert(id, sensor);
+```
+
+- `HashMap::insert` takes `&mut self`. Getting `&mut HashMap` through the guard needs `&mut guard`, and a
+  variable can only be borrowed mutably if it's declared `let mut`.
+- The guard implements **`Deref`** (→ `&HashMap`, enough for `len()`, `get()`, `values()`) and
+  **`DerefMut`** (→ `&mut HashMap`, needs `&mut guard`). That's why `count()` worked without `mut`.
+- The `mut` goes on the **local guard**, not on the store: `insert` still takes `&self`. The `Mutex` turns
+  shared access into exclusive access (interior mutability, section 5).
+- TS comparison: Rust's `let` ≈ TS `const`, and `let mut` ≈ TS `let`.
+- The one-liner `self.readings.lock().unwrap().insert(id, sensor);` needs no `mut`: the guard is an
+  unnamed temporary, and it's dropped at the `;`, so the lock is released there (a scoped lock without
+  a block).
+
+### Returning data from behind the lock
+
+`all()` can't return references into the map: they'd outlive the guard (and the lock). It returns owned
+copies instead: `map.values().cloned().collect()`, which needs `#[derive(Clone)]` on `Reading`.
+→ [iterators.md](iterators.md).

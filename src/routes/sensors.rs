@@ -1,11 +1,11 @@
-use axum::{Json, Router, extract::State, routing::get};
+use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 
 use crate::{models::Reading, state::AppState};
 
 pub fn sensor_routes() -> Router<AppState> {
     Router::new()
         .route("/latest", get(latest))
-        .route("/", get(get_readings).post(create_readings))
+        .route("/", get(get_all_readings).post(create_reading))
 }
 async fn latest() -> Json<Reading> {
     let result: Reading = Reading::new("abc", 1.234);
@@ -14,16 +14,12 @@ async fn latest() -> Json<Reading> {
 }
 
 #[axum::debug_handler]
-async fn create_readings(Json(reading): Json<Reading>) -> &'static str {
-    println!("create_readings {:?}", reading);
-    "alrity"
+async fn create_reading(State(state): State<AppState>, Json(reading): Json<Reading>) -> StatusCode {
+    state.store.insert(reading);
+    StatusCode::CREATED
 }
 
 #[axum::debug_handler]
-async fn get_readings(State(state): State<AppState>) -> String {
-    //  for now simply return the lengh for the store
-
-    let len = state.store.count();
-    println!("get_readings len = {len}");
-    Json(len).to_string()
+async fn get_all_readings(State(state): State<AppState>) -> Json<Vec<Reading>> {
+    Json(state.store.all())
 }

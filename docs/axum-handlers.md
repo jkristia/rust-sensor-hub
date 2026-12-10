@@ -253,3 +253,58 @@ For the Angular UI, `Json` is better: `HttpClient` parses it as a number, where 
 **Gotcha seen in session 4:** `Json(len).to_string()` with return type `String` compiles, but returns
 **text**, not JSON. `Json<T>` implements `Deref` to `T`, so `.to_string()` goes through to the `i64`, and
 the `Json` wrapper does nothing. To return JSON, the return type itself must be `Json<i64>`.
+
+### More return types (session 5)
+
+| Return type | Response |
+|---|---|
+| `&'static str` / `String` | text body, `text/plain` |
+| `Vec<u8>` | raw bytes, `application/octet-stream` |
+| `StatusCode` | status only, empty body |
+| `(StatusCode, Json<T>)` | status + JSON body (tuples implement `IntoResponse`) |
+| `Json<T>` | serializes `T` with serde, `application/json` (when `T: Serialize`) |
+
+axum doesn't serialize to JSON by default (unlike ASP.NET or NestJS). The return type says what goes on
+the wire.
+
+**E0277: `Vec<Reading>: IntoResponse` is not satisfied.** Returning `Vec<Reading>` directly. The `help:`
+line ("implemented for `Vec<u8>`") is a red herring: that's raw bytes. Fix: return `Json<Vec<Reading>>`.
+`Vec<T>` is `Serialize` when `T` is, so it works.
+
+---
+
+## 9. What should a POST return?
+
+The **status code** says whether it worked. No `{ ok: true }` in the body: clients check
+`response.status`, and Angular's `HttpClient` sends errors to the error callback.
+
+| Response | When |
+|---|---|
+| **201 Created** + the created resource | Most common. The client sees what was stored, including server-added fields (ids, timestamps). |
+| **201 Created**, no body | Nothing new to tell the client. |
+| **204 No Content** | "Done, nothing to return." |
+
+A body with details is mostly for **errors** (`{ "error": "...", ... }` with a 4xx/5xx), which stage 6
+builds. Returning `""` sends 200 with an empty `text/plain` body: works, but not what clients expect.
+
+Current choice: `create_reading` returns `StatusCode::CREATED`. To echo the reading as well, return
+`(StatusCode::CREATED, Json(...))` with a clone made before `insert` moves it.
+
+### `StatusCode` is a struct, not an enum
+
+In `http/src/status.rs`:
+
+```rust
+pub struct StatusCode(NonZeroU16);     // a struct wrapping a number (the newtype pattern)
+```
+
+A `macro_rules! status_codes` macro generates one **associated constant** per code from a list like
+`(201, CREATED, "Created");`, roughly `pub const CREATED: StatusCode = StatusCode(201);` (≈ C#
+`public static readonly`). It looks like an enum variant because both use `::`.
+
+- **Why not an enum?** An enum is a closed set. HTTP allows any code from 100 to 999, including custom
+  ones: `StatusCode::from_u16(299)` (returns a `Result`).
+- **Newtype pattern:** a one-field struct gives a plain `u16` its own type, so a random number can't be
+  passed where a status code is expected.
+- **`macro_rules!`** is compile-time code generation by matching tokens (simpler than `derive`).
+  `println!`, `vec!`, `dbg!` are all macros. The `!` marks a macro call.

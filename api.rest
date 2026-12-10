@@ -16,7 +16,7 @@ GET {{host}}/ping
 GET {{host}}/api/sensors
 
 
-###
+### seed 1
 POST {{host}}/api/sensors
 Content-Type: application/json
 
@@ -25,3 +25,16 @@ Content-Type: application/json
     "value":21.5,
     "unitLocation": "west wing"
 }
+
+### seed 
+POST {{host}}/api/sensors
+Content-Type: application/json
+
+{
+    "sensorId":"livingroom",
+    "value":17.9,
+    "unitLocation": "downstairs"
+}
+
+### list 
+GET {{host}}/api/sensors
