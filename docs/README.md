@@ -15,6 +15,10 @@ Questions asked while learning, and the explanations. One file per session.
   getter vs `pub` field, returning `&str`, why the map key needs a clone, `let mut guard`, `unwrap` vs
   `expect`, dead-code warnings, what a POST returns, `StatusCode` as a newtype, first iterator, moves vs
   clones
+- [Session 6: `Option`, `Result`, and the `SensorId` newtype](session-06-option-result-sensorid.md):
+  `GET /{id}/latest`, returning a reference from behind a lock, `clone` vs `cloned`, `match` / `if let` /
+  `let … else`, `match` as an expression, validated slug ids, newtypes and tuple structs, `Display`,
+  `Eq + Hash` for map keys, newtypes in JSON
 
 ## Topic notes
 
@@ -26,18 +30,25 @@ Notes on one topic, added to across sessions as new questions come up.
   parent vs `use` anywhere, siblings via the parent, `crate::`/`super::`, `routes.rs` vs `mod.rs`, file
   names, re-exports (`models.rs` ≈ `index.ts`), combining route modules (`merge` vs `nest`), storage vs state
 - [serde: JSON in and out](serde.md): `Serialize`/`Deserialize`, `for<'de>` and why `String`,
-  `Option<T>` for optional fields, `snake_case` vs `rename_all = "camelCase"`
+  `Option<T>` for optional fields, `snake_case` vs `rename_all = "camelCase"`, newtypes in JSON, derived
+  `Deserialize` skips the constructor, `try_from`
 - [axum handlers and extractors](axum-handlers.md): extractors as parameters, pass the function don't call
   it, debugging "not a `Handler`" with `#[axum::debug_handler]`, REST URLs, `api.rest`, default rejections
   and custom errors (plan), `AppState`/`State<T>`/`Router<S>`, several methods on one path, return types,
-  what a POST returns, `StatusCode` as a newtype
+  what a POST returns, `StatusCode` as a newtype, `Path` params and returning a 404 with `Result`
 - [Shared state: `Arc`, `Mutex`, `Send` and `Sync`](shared-state.md): why `Arc<Mutex<_>>`, lock guards,
   scoped locks, deadlocks, interior mutability, auto traits, where the `Arc` lives, `let mut guard`,
   `unwrap` vs `expect`
 - [Traits](traits.md): defining and implementing, `Default`, `dyn Trait` and the composition root,
-  supertraits (`Send + Sync`), async traits later
+  supertraits (`Send + Sync`), async traits later, `Display` vs an inherent `to_string`, `PartialEq` /
+  `Eq` / `Hash` for map keys
 - [Ownership and borrowing](ownership-borrowing.md): borrows as checked pointers, lifetime elision,
   why getters return `&str`, `as_`/`to_`/`into_`, when a clone is needed (storing vs reading), moves are
-  cheap and deep copies are visible
+  cheap and deep copies are visible, why a reference can't escape a lock guard
 - [Iterators](iterators.md): `values().cloned().collect()`, laziness, reading "`Cloned<…>` is not an
   iterator"
+- [`Option` and `Result`](option-result.md): no null, no exceptions, checking isn't unpacking, `match` as
+  an expression, `if let`, `let … else` (Swift's `guard`), which to use when, `ok_or` / `map`,
+  `clone` vs `cloned`, `?` preview, when `expect` is fine
+- [Newtypes: `SensorId`](newtypes.md): parse, don't validate, slug vs assigned ids, tuple structs,
+  `as_str()`, as a map key, `Reading::new` takes a `SensorId`

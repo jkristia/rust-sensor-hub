@@ -40,10 +40,10 @@ sensor-hub/
 |---|-------|---------------|--------|
 | 1 | Hello world: `GET /` and `GET /ping` return text | cargo, axum basics, async, `unwrap`, `&'static str` | ✅ done |
 | 2 | JSON: `Reading` struct, `GET /api/sensors/latest`, route grouping with `nest` | structs, serde derive, `String` vs `&str`, `Json<T>`, `merge`/`nest` | ✅ done |
-| 3 | Several sensors, in-memory state: `POST /api/readings`, `GET /api/sensors`, `GET /api/sensors/{id}/latest` | `Vec`, `HashMap`, shared state `Arc<Mutex<_>>`, axum `State` and `Path` extractors, `Deserialize`, traits + `dyn` | 🔶 3a, 3b done; 3c next |
+| 3 | Several sensors, in-memory state: `POST /api/readings`, `GET /api/sensors`, `GET /api/sensors/{id}/latest` | `Vec`, `HashMap`, shared state `Arc<Mutex<_>>`, axum `State` and `Path` extractors, `Deserialize`, traits + `dyn` | ✅ done (3c in session 6) |
 | 4 | Split into modules (`routes/`, `models.rs`) | `mod`, `pub`, file layout | ✅ done early (session 3) |
 | 5 | Mock sensors as background tasks (kitchen, bedroom, outside, cpu…) | `tokio::spawn`, intervals, `trait Sensor`, generics, `rand` | |
-| 6 | Error handling: replace `unwrap`, proper HTTP errors, custom JSON rejections | `Result`, `?`, custom error enum, `impl IntoResponse`, `thiserror`, `FromRequest` | do right after 3c (user wants it) |
+| 6 | Error handling: replace `unwrap`, proper HTTP errors, custom JSON rejections | `Result`, `?`, custom error enum, `impl IntoResponse`, `thiserror`, `FromRequest` | 🔶 started: `SensorId` validation (step B) first |
 | 7 | SQLite persistence for historical data | sqlx, migrations, async DB, timestamps (`chrono`/`time`) | |
 | 8 | Queries: history, min/max/avg over a window (`?window=1h`) | `Query` extractor, iterators, `Option` | |
 | 9 | Angular UI: list sensors, latest values, history chart | CORS (`tower-http`), API design | |
@@ -52,57 +52,71 @@ sensor-hub/
 | 12 | Logging/config | `tracing`, env config | |
 | ⭐ | Pico W real sensor / deploy server to a Pi | embedded `no_std`, embassy, cross-compiling | stretch |
 
-## Current state (end of session 5, 2026-12-10)
+## Current state (end of session 6, 2026-12-10)
 
-Stages 1, 2 and 4 are **done**. Stage 3: **3a and 3b done**. The store keeps the **latest reading per
-sensor** (`HashMap<String, Reading>` keyed by `sensor_id`; posting the same sensor again replaces it).
-`POST /api/sensors` stores a reading and returns 201, `GET /api/sensors` returns the list as JSON.
-Next is 3c (see "Next step").
+Stages 1, 2, 3 and 4 are **done**. Stage 6 has started with **step B: a validated `SensorId`
+newtype**. The type and its plumbing are in (committed without validation rules); the rules, `TryFrom`
+and the serde attribute are next.
+
+The store keeps the **latest reading per sensor** (`HashMap<SensorId, Reading>`; posting the same sensor
+again replaces it). `POST /api/sensors` → 201, `GET /api/sensors` → list, `GET /api/sensors/{id}/latest`
+→ 200 + reading, 404 for an unknown sensor, 400 for an invalid id (once there are rules).
+
+Design decisions (session 6): sensor ids are **client-chosen, validated slugs**; server-assigned ids
+come later for readings (SQLite). "Parse, don't validate": holding a `SensorId` proves it's valid.
+`Reading::new` takes a `SensorId`, so it can't fail.
 
 ```
 src/
 ├── main.rs            # mod models; mod routes; mod state; mod storage;  routes::app(), bind, serve
-├── models.rs          # mod reading;  pub use reading::Reading;
+├── models.rs          # mod reading; mod sensor_id;  pub use Reading, SensorId
 ├── models/reading.rs  # Reading: derive(Debug, Serialize, Deserialize, Clone), rename_all = "camelCase",
-│                      #   private fields sensor_id: String, unit_location: Option<String>, value: f64
-│                      #   pub fn new(sensor: &str, value: f64), pub fn sensor_id(&self) -> &str
+│                      #   private fields sensor_id: SensorId, unit_location: Option<String>, value: f64
+│                      #   pub fn new(sensor: &SensorId, value: f64) (clones), pub fn sensor_id(&self) -> &SensorId
+├── models/sensor_id.rs # pub struct SensorId(String): derive(Debug, Clone, Serialize, Deserialize,
+│                      #   PartialEq, Eq, Hash); pub fn new(&str) -> Result<SensorId, String> (no rules yet)
 ├── state.rs           # #[derive(Clone)] AppState { pub store: Arc<dyn ReadingStore> }, AppState::new(store)
 ├── storage.rs         # mod memory; mod storage_trait;  pub use MemoryStore, ReadingStore
 ├── storage/
-│   ├── storage_trait.rs  # pub trait ReadingStore: Send + Sync { count, insert(&self, Reading), all -> Vec<Reading> }
-│   └── memory.rs         # MemoryStore { readings: Mutex<HashMap<String, Reading>> }, derive(Debug, Default)
-│                         #   insert: key = sensor_id().to_string() before the move; all: values().cloned().collect()
+│   ├── storage_trait.rs  # pub trait ReadingStore: Send + Sync { insert(&self, Reading), all -> Vec<Reading>,
+│   │                     #   get(&self, &SensorId) -> Option<Reading> }   (count() deleted)
+│   └── memory.rs         # MemoryStore { readings: Mutex<HashMap<SensorId, Reading>> }, derive(Debug, Default)
+│                         #   insert: key = sensor_id().clone() before the move; get: map.get(id).cloned()
 ├── routes.rs          # app(): builds AppState(Arc::new(MemoryStore::default())), merge/nest, .with_state
 └── routes/
-    ├── health.rs      # -> Router<AppState>; GET /health (returns a Reading), GET /ping
-    └── sensors.rs     # -> Router<AppState>; GET /latest (dummy), GET / (get_all_readings -> Json<Vec<Reading>>),
-                       #   POST / (create_reading: State + Json, store.insert, -> StatusCode::CREATED)
-api.rest               # REST Client requests (seed kitchen, livingroom; list)
+    ├── health.rs      # GET /health -> Result<Json<Reading>, StatusCode> (let…else on SensorId::new, 500), GET /ping
+    └── sensors.rs     # GET / (get_all_readings), POST / (create_reading -> 201),
+                       #   GET /{id}/latest (Path<String>, match on SensorId::new → 400, match on get → 404)
+api.rest               # REST Client requests (seed kitchen, livingroom; list; livingroom latest)
 ```
 
 Open points / clean-ups (mention at the start of next session):
-- `count()` is unused now (dead-code warning). User left a comment "keep count even if not used". Delete
-  it, or use it later (e.g. a status endpoint).
-- Locks use `.unwrap()`. `.expect("readings lock poisoned")` is the idiomatic version (explained, optional).
-- `GET /api/sensors/latest` is still the dummy handler. 3c replaces it with `/{id}/latest`.
-- `health()` returns a `Reading`. The user plans a proper status struct for it later.
-- Done since session 4: inner `Arc` and `Clone` removed from `MemoryStore`; the `Json(len).to_string()`
-  gotcha is gone (returns `Json<Vec<Reading>>`).
-- Stage 6 (custom errors / JSON rejections) right after 3c: user asked for it.
+- `Ok(_id) => _id` in `get_latest_reading`: `_` prefix means unused, but it is used. Rename.
+- `Reading::new(&SensorId)` clones; idiomatic is taking `SensorId` owned and moving it in.
+- `health()` uses the id `"yes i am alive"`: fails once the rules exist (500). Change to `"health"`.
+  `health()` still returns a `Reading`; a proper status struct is planned.
+- Locks use `.unwrap()`. `.expect("readings lock poisoned")` is the idiomatic version (optional).
+- `as_str()` / `Display` on `SensorId`: explained, not added (not needed yet).
+- Revisit the POST URL (`/api/sensors/{id}/readings`?) and echoing the created reading
+  (`(StatusCode::CREATED, Json(...))`). Not decided.
+- Server-assigned **reading** ids: with SQLite (stage 7).
 
 Tooling: VS Code debugging with CodeLLDB, `.vscode/launch.json` with `preLaunchTask: "cargo build"`
 (`.vscode/tasks.json`) so ⇧⌘F5 rebuilds. rust-analyzer runs clippy on save. REST Client with `api.rest`.
 
 User style: named, type-annotated result variables (for breakpoints). Don't flag them. Likes explicit
 "constructors" (`AppState::new`). Break multi-file changes into one-change-at-a-time steps with the
-expected compile result after each (worked well in session 5). Asks "why" a lot, especially about cost
-(copies, allocations): answer with what happens in memory.
+expected compile result after each. **Don't offer many alternatives at once**: in session 6 a list of
+options for one line ("now what?") caused confusion; when the user asks "how do I do X", give the one
+recommended way first, alternatives after (or not at all). Asks "why" a lot; in session 6 said "right now
+I don't care about cost, just trying to understand", so lead with the concept, cost only when asked.
+Compares with Swift too (`guard let`).
 
 Session notes live in `docs/`: one file per session, plus topic notes that grow across sessions
 (`visibility.md`, `modules.md`, `serde.md`, `axum-handlers.md`, `shared-state.md`, `traits.md`,
-`ownership-borrowing.md`, `iterators.md`). Add to the topic notes when new questions on those come up.
-The user treats `docs/` as running notes and doesn't read them in between; a clean-up/restructure will be
-requested at some point.
+`ownership-borrowing.md`, `iterators.md`, `option-result.md`, `newtypes.md`). Add to the topic notes
+when new questions on those come up. The user treats `docs/` as running notes and doesn't read them in
+between; a clean-up/restructure will be requested at some point.
 
 ### Concepts covered so far
 - cargo basics (`cargo new`, `cargo add`, `cargo run`), `Cargo.toml` ≈ `package.json`
@@ -177,22 +191,41 @@ requested at some point.
 - `StatusCode` = newtype struct + associated consts generated by `macro_rules!`; why not an enum
 - **Iterators** (see `docs/iterators.md`): `values().cloned().collect()`, lazy adapters, `collect` from
   the return type; E0599 "`Cloned<…>` is not an iterator" = conditional impl not met → `derive(Clone)`
+- **Returning a reference from behind a lock** (session 6): borrowed through the guard → E0515 → clone
+- **`Option` / `Result`** (see `docs/option-result.md`): checking (`is_none`/`is_err`) doesn't unpack;
+  `match` (exhaustive, an expression, `;` → `()`), `if let`, `let … else` (Swift `guard`, must diverge,
+  E0308 "does not diverge", no access to the error), `match` + `return` to get the error, `!` type;
+  `clone()` vs `cloned()` on `Option<&T>`; `ok_or`, `.map(Json)`, `map_err`, `?` previewed; `expect` for
+  literals
+- **axum** `Path<String>` extractor, `{id}` routes, `Result<Json<T>, StatusCode>` (200/404/400),
+  `Option` isn't `IntoResponse`; types use `<>` (`Json(Reading)` parse error)
+- **Newtypes** (see `docs/newtypes.md`): parse, don't validate; tuple structs (`SensorId(id)`, `.0`,
+  E0063/E0560); `Json`/`Path`/`State` are tuple structs, a tuple struct name is a function; `as_str()`
+  naming; pass the newtype around
+- **Traits** (session 6): inherent methods vs trait methods, clippy `inherent_to_string` → `Display`,
+  blanket impl `Display` → `ToString`; `PartialEq` / `Eq` / `Hash` for map keys (E0599 conditional impl
+  on `HashMap`), `Eq` vs `PartialEq` (`f64`, NaN)
+- **serde newtypes** (see `docs/serde.md` §5): named field → JSON object (422), tuple struct → plain value,
+  derived `Deserialize` skips the constructor, `#[serde(try_from = "String")]` (planned)
 
-## Next step: 3c, `GET /api/sensors/{id}/latest`
+## Next step: finish step B (validated `SensorId`), then the rest of stage 6
 
-Steps and concepts (one change at a time, expected compile result after each):
-1. Trait: `fn latest(&self, sensor_id: &str) -> Option<Reading>` (or `get`). Borrowed `&str` param: the
-   lookup only reads (ties back to the session 5 getter discussion). `HashMap::get` accepts `&str` for a
-   `String` key.
-2. `memory.rs`: `map.get(id)` returns `Option<&Reading>` → `.cloned()` → `Option<Reading>`
-   (`Option` has `cloned()` too, same reason as `all()`).
-3. Route `/{id}/latest` (axum 0.8 `{id}` syntax), handler with `Path(id): Path<String>` (State first).
-   Remove the dummy `/latest` route.
-4. Return type: `Option<Json<Reading>>` doesn't give a 404 by itself → `Result<Json<Reading>, StatusCode>`
-   with `match` / `.ok_or(StatusCode::NOT_FOUND)` / `.map(Json)`. First `Result` in a handler, natural
-   lead-in to stage 6.
-5. Revisit the POST URL (`/api/sensors/{id}/readings`?) and whether to echo the created reading
-   (`(StatusCode::CREATED, Json(...))`, clone before insert).
-6. Decide on `count()` (delete or use).
+Steps (one change at a time, expected compile result after each):
+- **B1 (rules):** fill in `SensorId::new`. Proposed rules: lowercase `a-z`, `0-9`, `-`, `_`; 1–32
+  characters; starts with a letter (user to confirm). Tools: `is_empty()`, `len()` (bytes, fine for
+  ASCII), `chars().all(|c| …)`, `chars().next()` (`Option<char>`, `is_some_and`), `is_ascii_lowercase()`,
+  `is_ascii_digit()`, `matches!(c, '-' | '_')`. One early `return Err(format!(…))` per rule, end with
+  `Ok(SensorId(…))`. Expected: clean; `/health` returns 500 until its literal is changed.
+- **B3:** `impl TryFrom<String> for SensorId` (calls the validation). New concept: `TryFrom`, `type Error`.
+  Maybe change `new` to take `String` / `impl Into<String>` so `try_from` doesn't re-allocate (only if
+  the user asks about cost).
+- **B4:** `#[serde(try_from = "String")]` on `SensorId`. Test: a bad id in POST → 422 with axum's default
+  plain-text rejection.
+- **B5 (optional):** `Path<SensorId>` in `get_latest_reading`, so the URL is validated by the extractor
+  (and the `match` on `SensorId::new` goes away). Note: the rejection is then 400 from axum.
+- Clean-ups from "Open points" (rename `_id`, owned `SensorId` in `Reading::new`, `"health"` literal).
 
-Then **stage 6** (errors: `ApiError` enum, `impl IntoResponse`, custom JSON rejections, `thiserror`).
+Then the rest of **stage 6**: `ApiError` enum (`NotFound`, `InvalidSensorId(String)`, …),
+`impl IntoResponse` with a JSON body, `From` conversions so `?` works, custom JSON rejections
+(`#[derive(FromRequest)]` with `rejection(ApiError)`), `thiserror`. `SensorId::new`'s `String` error
+becomes a proper error type.

@@ -308,3 +308,42 @@ A `macro_rules! status_codes` macro generates one **associated constant** per co
   passed where a status code is expected.
 - **`macro_rules!`** is compile-time code generation by matching tokens (simpler than `derive`).
   `println!`, `vec!`, `dbg!` are all macros. The `!` marks a macro call.
+
+---
+
+## 10. Path parameters and returning a 404 (session 6)
+
+`GET /api/sensors/{id}/latest`:
+
+```rust
+.route("/{id}/latest", get(get_latest_reading))   // axum 0.8: {id}, not :id
+
+async fn get_latest_reading(
+    State(state): State<AppState>,
+    Path(id): Path<String>,                       // axum::extract::Path
+) -> Result<Json<Reading>, StatusCode> {
+    …
+}
+```
+
+- `Path(id): Path<String>` destructures like `Json(reading)`. With a single value, the name in `{id}`
+  doesn't have to match the variable: values are taken in order. (With a struct, names matter.)
+- `Path` doesn't read the body, so it can go anywhere in the parameter list. Only `Json` must be last.
+- **Types use angle brackets:** `Json(Reading)` in a return type is a parse error ("expected `,`").
+  Parentheses are value syntax (construct or destructure); generics are `Json<Reading>`.
+
+### `Option` isn't a response, `Result` is
+
+axum doesn't implement `IntoResponse` for `Option`: it won't guess that `None` means 404. `Result<T, E>`
+is a response when both sides are:
+
+- `Ok(Json(reading))` → **200** with JSON
+- `Err(StatusCode::NOT_FOUND)` → **404**, empty body
+
+Converting the store's `Option<Reading>`: `match` (`Some(r) => Ok(Json(r))`, `None => Err(…)`), or
+`.ok_or(StatusCode::NOT_FOUND).map(Json)`. See [option-result.md](option-result.md).
+
+An invalid id (once `SensorId` validates) → **400 Bad Request**: "your request is malformed", as opposed
+to "that sensor doesn't exist". 404 would also be defensible, but hides the difference.
+
+`StatusCode` can't carry a message, so errors have empty bodies for now. JSON error bodies are stage 6.

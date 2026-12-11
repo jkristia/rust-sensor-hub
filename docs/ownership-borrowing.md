@@ -157,3 +157,29 @@ state.store.insert(reading);
 
 `insert(reading)` moved the reading into the store. To return it as well, clone it before the insert
 (needs `#[derive(Clone)]`).
+
+---
+
+## 5. Returning a reference from behind a lock (session 6)
+
+"In `get`, do I have to return a clone, or can I return the pointer from `map.get(id)`?" A clone.
+
+```
+self.readings : Mutex<HashMap<SensorId, Reading>>   ← lives as long as the store
+map           : MutexGuard<…>                       ← local variable, holds the lock
+reading       : Option<&Reading>                    ← pointer into the map, borrowed THROUGH map
+```
+
+The `Reading` lives in the store and outlives the function. But the **permission** to look at it comes
+from the guard, a local. When `get` returns, the guard drops and the lock is released. Another request
+can then `insert` and replace (free) that reading, or make the map grow and move every entry. The
+returned `&Reading` would dangle.
+
+Rust rejects it: **E0515**, "cannot return value referencing local variable `map`". In C#/TS this would
+be a race you'd find in production.
+
+**The rule:** a reference can't outlive what it borrows from, and here that's the guard, not the data.
+
+Fix: `map.get(id).cloned()` turns `Option<&Reading>` into `Option<Reading>`
+([option-result.md](option-result.md), section 7). Returning `map.get(id)` as it is, with an
+`Option<Reading>` return type, is E0308 (expected `Option<Reading>`, found `Option<&Reading>`).

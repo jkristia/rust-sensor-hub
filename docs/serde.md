@@ -131,3 +131,53 @@ pub struct Reading {
 - Works in **both directions**: incoming JSON must use `"sensorId"`, outgoing JSON has `"sensorId"`.
 - Per-field exception: `#[serde(rename = "id")]`.
 - After renaming, old JSON (`"sensor"`) fails with a "missing field" error.
+
+---
+
+## 5. Newtypes in JSON (session 6)
+
+### A struct with a named field is a JSON object
+
+```rust
+#[derive(Serialize, Deserialize)]
+pub struct SensorId { id: String }
+```
+
+serde follows the shape of the type, so `Reading` now expects `{ "sensorId": { "id": "kitchen" } }`.
+Posting `"sensorId": "kitchen"` fails with **422**, roughly *"invalid type: string "kitchen", expected
+struct SensorId"*. Serializing gives the nested object too.
+
+Fix, either of:
+
+- `#[serde(transparent)]`: "(de)serialize as my single field".
+- **Or a tuple struct**, `pub struct SensorId(String);` (chosen). serde calls a one-field tuple struct a
+  "newtype struct", and serde_json writes it as just the inner value.
+
+### The catch: derived `Deserialize` skips your constructor
+
+A derived `Deserialize` builds the struct **directly from its fields**. It never calls
+`SensorId::new`. The derive is generated inside the module, so the private field doesn't stop it. So
+with only the fix above, `"sensorId": "Living Room!!"` is accepted without a check.
+
+### Planned: deserialize through validation
+
+```rust
+impl TryFrom<String> for SensorId { … }   // "conversion that can fail", ≈ a static TryParse; calls new
+
+#[derive(Serialize, Deserialize, …)]
+#[serde(try_from = "String")]               // deserialize a String, then run it through try_from
+pub struct SensorId(String);
+```
+
+```
+JSON "kitchen" ──serde──▶ String ──SensorId::try_from──▶ Ok(SensorId)  → handler runs
+                                                     └──▶ Err(msg)      → 422, handler never runs
+```
+
+Serializing stays the derived newtype behavior (a plain string). `into = "String"` (with
+`impl From<SensorId> for String`) would be the matching attribute for the serialize side, but it isn't
+needed for a tuple struct.
+
+Then every path to a `Reading` has a valid id: serde builds `Reading` field by field (it doesn't call
+`Reading::new`), and its `sensor_id` field goes through `SensorId`'s validating `Deserialize`. The
+`Path` extractor also uses serde, so `Path<SensorId>` would validate the URL too.

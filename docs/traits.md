@@ -115,3 +115,68 @@ a trait with async methods **can't be used as `dyn Trait`**. The usual fix is th
 
 Decision in session 4: keep the trait **sync** for now, make it async when SQLite arrives. The change is
 mechanical: `#[async_trait]`, `async` on the signatures, `.await` at the call sites.
+
+---
+
+## 6. `Display`, not a method called `to_string` (session 6)
+
+Clippy (`inherent_to_string`):
+
+> implementation of inherent method `to_string(&self) -> String` for type `SensorId`.
+> implement trait `Display` for type `SensorId` instead
+
+Not an error, and not an "invalid override": Rust has no overriding. Methods in `impl SensorId { … }`
+are **inherent** methods. They compile, and they even win over trait methods with the same name.
+
+- C# overrides `ToString()`, TS defines `toString()`. Rust's version is **implementing `Display`**: it's
+  what `{}` uses in `format!` / `println!` (as `Debug` is what `{:?}` uses).
+- The standard library has a **blanket impl**: every `T: Display` gets `ToString` for free. That's where
+  `"abc".to_string()` and `42.to_string()` come from.
+- A hand-written `to_string` gives neither `println!("{id}")` nor the standard meaning readers expect.
+
+```rust
+use std::fmt;
+
+impl fmt::Display for SensorId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)   // like format!, but writes into f
+    }
+}
+```
+
+Not added yet: there's no need to print an id so far. For lookups use the `SensorId` itself, and
+`as_str()` where a `&str` is needed ([newtypes.md](newtypes.md), section 3).
+
+---
+
+## 7. `PartialEq`, `Eq` and `Hash`: what a `HashMap` key needs (session 6)
+
+Changing the map to `HashMap<SensorId, Reading>`:
+
+```
+error[E0599]: the method `insert` exists for struct `MutexGuard<'_, HashMap<SensorId, Reading>>`,
+              but its trait bounds were not satisfied
+ 4 | pub struct SensorId {
+   | ------------------- doesn't satisfy `SensorId: Eq` or `SensorId: Hash`
+```
+
+"The method exists, but its trait bounds weren't met" = a **conditional impl**, as with
+`Cloned<…>` in session 5 ([iterators.md](iterators.md), section 2). `HashMap`'s methods live in:
+
+```rust
+impl<K: Eq + Hash, V> HashMap<K, V> { pub fn insert(…) … pub fn get(…) … }
+```
+
+Declaring the type is fine. Its methods only exist for keys that are `Eq + Hash`.
+
+- **`Hash`** turns the key into a number, which picks the bucket.
+- **`Eq`** confirms the key in that bucket is really yours (different keys can share a hash).
+- ≈ C#'s `GetHashCode()` + `Equals()`. TS `Map` compares object keys by **reference** (which is why TS
+  code uses string keys). Rust compares by **value**, as these traits define.
+
+Fix: `#[derive(PartialEq, Eq, Hash)]` on `SensorId`.
+
+- `PartialEq` supplies `==`. `Eq` is a marker on top: "`a == a` is always true". `f64` can't promise
+  that (`NaN != NaN`), so it's only `PartialEq`, and so is `Reading` (it has an `f64` field).
+- Derive, don't hand-write: the derived versions compare and hash field by field, so they agree. A
+  hash map relies on "if `a == b`, then `hash(a) == hash(b)`".
