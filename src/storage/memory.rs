@@ -10,17 +10,6 @@ pub struct MemoryStore {
 }
 
 impl ReadingStore for MemoryStore {
-    fn count(&self) -> i64 {
-        // example of scoped lock
-        let count = {
-            // create a block for scoped locking
-            // locked while guard is in scope
-            let result = self.readings.lock();
-            let guard = result.unwrap();
-            i64::try_from(guard.len()).unwrap()
-        }; // lock released
-        count // return 
-    }
     fn insert(&self, sensor: Reading) {
         let id = sensor.sensor_id().to_string();
         let result = self.readings.lock();
@@ -32,5 +21,11 @@ impl ReadingStore for MemoryStore {
         let map = result.unwrap();
         //
         map.values().cloned().collect()
+    }
+    fn get(&self, id: &str) -> Option<Reading> {
+        let result = self.readings.lock();
+        let map = result.unwrap();
+        let reading = map.get(id);
+        reading.cloned()
     }
 }

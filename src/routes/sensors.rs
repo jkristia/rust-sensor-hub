@@ -1,16 +1,16 @@
-use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::get,
+};
 
 use crate::{models::Reading, state::AppState};
 
 pub fn sensor_routes() -> Router<AppState> {
     Router::new()
-        .route("/latest", get(latest))
         .route("/", get(get_all_readings).post(create_reading))
-}
-async fn latest() -> Json<Reading> {
-    let result: Reading = Reading::new("abc", 1.234);
-    println!("{:?} ", result);
-    Json(result)
+        .route("/{id}/latest", get(get_latest_reading))
 }
 
 #[axum::debug_handler]
@@ -22,4 +22,16 @@ async fn create_reading(State(state): State<AppState>, Json(reading): Json<Readi
 #[axum::debug_handler]
 async fn get_all_readings(State(state): State<AppState>) -> Json<Vec<Reading>> {
     Json(state.store.all())
+}
+
+#[axum::debug_handler]
+async fn get_latest_reading(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Reading>, StatusCode> {
+    let reading = state.store.get(&id);
+    match reading {
+        Some(r) => Ok(Json(r)),
+        None => Err(StatusCode::NOT_FOUND),
+    }
 }

@@ -38,3 +38,6 @@ Content-Type: application/json
 
 ### list 
 GET {{host}}/api/sensors
+
+###
+GET {{host}}/api/sensors/livingroom/latest
