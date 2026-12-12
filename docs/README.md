@@ -19,6 +19,11 @@ Questions asked while learning, and the explanations. One file per session.
   `GET /{id}/latest`, returning a reference from behind a lock, `clone` vs `cloned`, `match` / `if let` /
   `let … else`, `match` as an expression, validated slug ids, newtypes and tuple structs, `Display`,
   `Eq + Hash` for map keys, newtypes in JSON
+- [Session 7: `SensorId` validation, attributes, and the first unit tests](session-07-validation-attributes-tests.md):
+  validating with `chars().all`, `&str` → `String` with `.into()`, associated consts, `usize` vs `u32`,
+  `format!` args, rejecting at deserialization with `TryFrom` + `#[serde(try_from)]`, `todo!()` and `!`,
+  a misleading E0425 hint, attributes vs decorators, proc macros (shelved), unit tests + Test Explorer,
+  test files next to the source with `#[path]`, no Jasmine hooks
 
 ## Topic notes
 
@@ -50,5 +55,12 @@ Notes on one topic, added to across sessions as new questions come up.
 - [`Option` and `Result`](option-result.md): no null, no exceptions, checking isn't unpacking, `match` as
   an expression, `if let`, `let … else` (Swift's `guard`), which to use when, `ok_or` / `map`,
   `clone` vs `cloned`, `?` preview, when `expect` is fine
+- [Strings: formatting and manipulation](strings.md): `&str` vs `String` and converting, `format!`
+  placeholders and specs (width, precision, alignment, bases), inline args take identifiers only,
+  `Display`, building strings, UTF-8 length/indexing/slicing, searching, splitting, trimming, replacing,
+  case, iterating chars, parsing numbers, what allocates
+- [Testing](testing.md): `#[test]` and asserts, unit vs integration tests, this project's
+  `foo.test.rs` + `#[path]` layout, testing serde with `serde_json` (dev-dependency, raw strings,
+  turbofish), Rust equivalents of Jasmine hooks, Test Explorer and debugging in VS Code
 - [Newtypes: `SensorId`](newtypes.md): parse, don't validate, slug vs assigned ids, tuple structs,
-  `as_str()`, as a map key, `Reading::new` takes a `SensorId`
+  `as_str()`, as a map key, `Reading::new` takes a `SensorId`, the validation rules

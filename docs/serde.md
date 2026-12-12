@@ -159,7 +159,7 @@ A derived `Deserialize` builds the struct **directly from its fields**. It never
 `SensorId::new`. The derive is generated inside the module, so the private field doesn't stop it. So
 with only the fix above, `"sensorId": "Living Room!!"` is accepted without a check.
 
-### Planned: deserialize through validation
+### Deserialize through validation (done in session 7)
 
 ```rust
 impl TryFrom<String> for SensorId { … }   // "conversion that can fail", ≈ a static TryParse; calls new
@@ -181,3 +181,11 @@ needed for a tuple struct.
 Then every path to a `Reading` has a valid id: serde builds `Reading` field by field (it doesn't call
 `Reading::new`), and its `sensor_id` field goes through `SensorId`'s validating `Deserialize`. The
 `Path` extractor also uses serde, so `Path<SensorId>` would validate the URL too.
+
+In practice (session 7): POSTing `"sensorId": "bad id"` returns **422**, and the body contains the
+message from `SensorId::new`. `try_from` is one line, `SensorId::new(&value)`, because `new` already
+returns `Result<SensorId, String>`. The error type must implement `Display` for serde; `String` does.
+Unit tests for both directions: [testing.md](testing.md), section 3.
+
+`#[serde(...)]` is a **derive helper attribute**: inert data that the `Deserialize` derive macro reads
+at compile time. → [session 7](session-07-validation-attributes-tests.md), question 9.

@@ -121,3 +121,25 @@ caller decides whether to clone.
 
 What JSON a newtype gives, and how to make deserialization go through validation:
 [serde.md](serde.md), section 5.
+
+---
+
+## 7. The rules (session 7)
+
+`A-Z`, `a-z`, `0-9`, `-`, `_`; 1 to `SensorId::MAX_LEN` (50) characters. Uppercase is allowed, so
+`Kitchen` and `kitchen` are different sensors.
+
+```rust
+impl SensorId {
+    pub const MAX_LEN: usize = 50;   // associated const
+    pub fn new(sensor_id: &str) -> Result<SensorId, String> {
+        // one early `return Err(...)` per rule, checked on the &str
+        // chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        // allocate only at the end: Ok(SensorId(sensor_id.to_string()))
+    }
+}
+```
+
+Deserializing goes through the same rules with `TryFrom<String>` and `#[serde(try_from = "String")]`,
+so there's no way to get an invalid `SensorId`, from code or from JSON. → [serde.md](serde.md),
+section 5. Tests: `src/models/sensor_id.test.rs`, [testing.md](testing.md).

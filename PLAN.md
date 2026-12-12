@@ -43,24 +43,26 @@ sensor-hub/
 | 3 | Several sensors, in-memory state: `POST /api/readings`, `GET /api/sensors`, `GET /api/sensors/{id}/latest` | `Vec`, `HashMap`, shared state `Arc<Mutex<_>>`, axum `State` and `Path` extractors, `Deserialize`, traits + `dyn` | ✅ done (3c in session 6) |
 | 4 | Split into modules (`routes/`, `models.rs`) | `mod`, `pub`, file layout | ✅ done early (session 3) |
 | 5 | Mock sensors as background tasks (kitchen, bedroom, outside, cpu…) | `tokio::spawn`, intervals, `trait Sensor`, generics, `rand` | |
-| 6 | Error handling: replace `unwrap`, proper HTTP errors, custom JSON rejections | `Result`, `?`, custom error enum, `impl IntoResponse`, `thiserror`, `FromRequest` | 🔶 started: `SensorId` validation (step B) first |
+| 6 | Error handling: replace `unwrap`, proper HTTP errors, custom JSON rejections | `Result`, `?`, custom error enum, `impl IntoResponse`, `thiserror`, `FromRequest` | 🔶 started: `SensorId` validation (step B) done in session 7; `ApiError` next |
 | 7 | SQLite persistence for historical data | sqlx, migrations, async DB, timestamps (`chrono`/`time`) | |
 | 8 | Queries: history, min/max/avg over a window (`?window=1h`) | `Query` extractor, iterators, `Option` | |
 | 9 | Angular UI: list sensors, latest values, history chart | CORS (`tower-http`), API design | |
 | 10 | Live feed over WebSocket/SSE, alert rules (thresholds) | channels (`mpsc`/`broadcast`), enums + `match` | |
-| 11 | Split into a Cargo workspace (crates above) + tests | crates, visibility, unit/integration tests | |
+| 11 | Split into a Cargo workspace (crates above) + tests | crates, visibility, unit/integration tests | unit tests started early (session 7) |
 | 12 | Logging/config | `tracing`, env config | |
 | ⭐ | Pico W real sensor / deploy server to a Pi | embedded `no_std`, embassy, cross-compiling | stretch |
 
-## Current state (end of session 6, 2026-12-10)
+## Current state (end of session 7, 2026-12-12)
 
-Stages 1, 2, 3 and 4 are **done**. Stage 6 has started with **step B: a validated `SensorId`
-newtype**. The type and its plumbing are in (committed without validation rules); the rules, `TryFrom`
-and the serde attribute are next.
+Stages 1, 2, 3 and 4 are **done**. Stage 6, **step B (validated `SensorId`) is done**: rules in
+`SensorId::new` (`A-Z a-z 0-9 - _`, 1 to `MAX_LEN` = 50 characters), `impl TryFrom<String>` and
+`#[serde(try_from = "String")]`, so JSON goes through the same rules. The **first unit tests** are in
+(10 tests in `sensor_id.test.rs`), runnable and debuggable from VS Code's Test Explorer.
 
 The store keeps the **latest reading per sensor** (`HashMap<SensorId, Reading>`; posting the same sensor
-again replaces it). `POST /api/sensors` → 201, `GET /api/sensors` → list, `GET /api/sensors/{id}/latest`
-→ 200 + reading, 404 for an unknown sensor, 400 for an invalid id (once there are rules).
+again replaces it). `POST /api/sensors` → 201, **422 for an invalid `sensorId`** (axum's `Json`
+rejection, with the `SensorId::new` message), `GET /api/sensors` → list, `GET /api/sensors/{id}/latest`
+→ 200 + reading, 404 for an unknown sensor, 400 for an invalid id (the handler's `match`).
 
 Design decisions (session 6): sensor ids are **client-chosen, validated slugs**; server-assigned ids
 come later for readings (SQLite). "Parse, don't validate": holding a `SensorId` proves it's valid.
@@ -74,7 +76,10 @@ src/
 │                      #   private fields sensor_id: SensorId, unit_location: Option<String>, value: f64
 │                      #   pub fn new(sensor: &SensorId, value: f64) (clones), pub fn sensor_id(&self) -> &SensorId
 ├── models/sensor_id.rs # pub struct SensorId(String): derive(Debug, Clone, Serialize, Deserialize,
-│                      #   PartialEq, Eq, Hash); pub fn new(&str) -> Result<SensorId, String> (no rules yet)
+│                      #   PartialEq, Eq, Hash), #[serde(try_from = "String")]; pub const MAX_LEN: usize = 50;
+│                      #   pub fn new(&str) -> Result<SensorId, String> (empty / too long / invalid chars);
+│                      #   impl TryFrom<String> (calls new); #[cfg(test)] #[path = "sensor_id.test.rs"] mod tests;
+├── models/sensor_id.test.rs # 10 unit tests: rules, MAX_LEN boundary, JSON in and out (serde_json dev-dep)
 ├── state.rs           # #[derive(Clone)] AppState { pub store: Arc<dyn ReadingStore> }, AppState::new(store)
 ├── storage.rs         # mod memory; mod storage_trait;  pub use MemoryStore, ReadingStore
 ├── storage/
@@ -84,17 +89,20 @@ src/
 │                         #   insert: key = sensor_id().clone() before the move; get: map.get(id).cloned()
 ├── routes.rs          # app(): builds AppState(Arc::new(MemoryStore::default())), merge/nest, .with_state
 └── routes/
-    ├── health.rs      # GET /health -> Result<Json<Reading>, StatusCode> (let…else on SensorId::new, 500), GET /ping
+    ├── health.rs      # GET /health -> Result<Json<Reading>, StatusCode> (let…else on SensorId::new("yes_i_am-alive"), 500), GET /ping
     └── sensors.rs     # GET / (get_all_readings), POST / (create_reading -> 201),
                        #   GET /{id}/latest (Path<String>, match on SensorId::new → 400, match on get → 404)
 api.rest               # REST Client requests (seed kitchen, livingroom; list; livingroom latest)
 ```
 
 Open points / clean-ups (mention at the start of next session):
-- `Ok(_id) => _id` in `get_latest_reading`: `_` prefix means unused, but it is used. Rename.
+- **`Path<SensorId>`** in `get_latest_reading` (step B5): the extractor validates the URL, and the
+  `match SensorId::new` (with its `Ok(_id) => _id` naming issue) goes away. Rejection becomes axum's 400.
+- `sensor_id.rs`: stale `// validate id` comment; the tuple-struct comment sits between the attributes
+  and the struct. `Self::new` vs `SensorId::new` in `try_from` (nit).
 - `Reading::new(&SensorId)` clones; idiomatic is taking `SensorId` owned and moving it in.
-- `health()` uses the id `"yes i am alive"`: fails once the rules exist (500). Change to `"health"`.
-  `health()` still returns a `Reading`; a proper status struct is planned.
+- Ids are case-sensitive (`Kitchen` ≠ `kitchen`). Fine for now; revisit if it bites.
+- `health()` still returns a `Reading`; a proper status struct is planned.
 - Locks use `.unwrap()`. `.expect("readings lock poisoned")` is the idiomatic version (optional).
 - `as_str()` / `Display` on `SensorId`: explained, not added (not needed yet).
 - Revisit the POST URL (`/api/sensors/{id}/readings`?) and echoing the created reading
@@ -103,6 +111,13 @@ Open points / clean-ups (mention at the start of next session):
 
 Tooling: VS Code debugging with CodeLLDB, `.vscode/launch.json` with `preLaunchTask: "cargo build"`
 (`.vscode/tasks.json`) so ⇧⌘F5 rebuilds. rust-analyzer runs clippy on save. REST Client with `api.rest`.
+Tests (session 7): `rust-analyzer.testExplorer: true` and `rust-analyzer.debug.engine:
+"vadimcn.vscode-lldb"` in `.vscode/settings.json`; Test Explorer runs tests, debugs one at a time.
+
+**Test layout (user's decision, session 7):** unit tests in a sibling file `foo.test.rs`, wired with
+`#[cfg(test)] #[path = "foo.test.rs"] mod tests;` at the bottom of `foo.rs`. The user rejected inline
+tests, `foo/tests.rs` and a `tests/` folder. Don't re-argue it. HTTP-level tests may need a lib/main
+split later; raise that only then.
 
 User style: named, type-annotated result variables (for breakpoints). Don't flag them. Likes explicit
 "constructors" (`AppState::new`). Break multi-file changes into one-change-at-a-time steps with the
@@ -110,11 +125,13 @@ expected compile result after each. **Don't offer many alternatives at once**: i
 options for one line ("now what?") caused confusion; when the user asks "how do I do X", give the one
 recommended way first, alternatives after (or not at all). Asks "why" a lot; in session 6 said "right now
 I don't care about cost, just trying to understand", so lead with the concept, cost only when asked.
-Compares with Swift too (`guard let`).
+Compares with Swift too (`guard let`). Session 7: asked about writing custom attributes (proc macros),
+then said "keep that for much later". Don't bring it up again unprompted.
 
 Session notes live in `docs/`: one file per session, plus topic notes that grow across sessions
 (`visibility.md`, `modules.md`, `serde.md`, `axum-handlers.md`, `shared-state.md`, `traits.md`,
-`ownership-borrowing.md`, `iterators.md`, `option-result.md`, `newtypes.md`). Add to the topic notes
+`ownership-borrowing.md`, `iterators.md`, `option-result.md`, `newtypes.md`, `strings.md`,
+`testing.md`). Add to the topic notes
 when new questions on those come up. The user treats `docs/` as running notes and doesn't read them in
 between; a clean-up/restructure will be requested at some point.
 
@@ -206,26 +223,39 @@ between; a clean-up/restructure will be requested at some point.
   blanket impl `Display` → `ToString`; `PartialEq` / `Eq` / `Hash` for map keys (E0599 conditional impl
   on `HashMap`), `Eq` vs `PartialEq` (`f64`, NaN)
 - **serde newtypes** (see `docs/serde.md` §5): named field → JSON object (422), tuple struct → plain value,
-  derived `Deserialize` skips the constructor, `#[serde(try_from = "String")]` (planned)
+  derived `Deserialize` skips the constructor, `#[serde(try_from = "String")]` (done in session 7)
+- **Validation** (session 7): `chars().all(|c| …)`, `is_ascii_alphanumeric` vs `is_alphanumeric`,
+  check the `&str` and allocate at the end; `.into()` for `&str` → `String` (no silent allocation)
+- **Associated consts** (`pub const MAX_LEN: usize`, `Self::MAX_LEN`); `usize` vs `u32`, no implicit
+  widening
+- **`format!`**: macros need `!`, inline args take identifiers only, expressions as arguments; `return`
+  needed for an early `Err(...)` (see `docs/strings.md`, a formatting/manipulation reference)
+- **`TryFrom`** (`type Error`, `try_from`), reusing `new`'s `Result` as the body; 422 from the `Json`
+  extractor
+- `todo!()` / `unimplemented!()` / `unreachable!()`, the never type `!`
+- E0425 with a misleading "consider importing" help (`std::process::id`)
+- **Attributes**: built-in vs derive helper (`#[serde(...)]`) vs attribute macro (`#[tokio::main]`);
+  derive = proc macro at compile time (≈ C# source generator, not a TS decorator); `#[...]` vs `#![...]`;
+  `cargo expand`. Writing a proc macro (`syn`, `quote!`, `#[timed]` with a `Drop` guard): shown once,
+  shelved
+- **Unit tests** (see `docs/testing.md`): `#[test]`, `#[cfg(test)]`, `assert!`/`assert_eq!` with
+  messages, `unwrap_err`, raw strings `r#"…"#`, turbofish `from_str::<T>`, dev-dependencies; unit vs
+  integration tests; `#[path]` for a sibling test file; no Jasmine hooks (helper fn / `Drop` /
+  `LazyLock`, `rstest`); `#[tokio::test]` previewed
 
-## Next step: finish step B (validated `SensorId`), then the rest of stage 6
+## Next step: `Path<SensorId>`, clean-ups, then the rest of stage 6
 
 Steps (one change at a time, expected compile result after each):
-- **B1 (rules):** fill in `SensorId::new`. Proposed rules: lowercase `a-z`, `0-9`, `-`, `_`; 1–32
-  characters; starts with a letter (user to confirm). Tools: `is_empty()`, `len()` (bytes, fine for
-  ASCII), `chars().all(|c| …)`, `chars().next()` (`Option<char>`, `is_some_and`), `is_ascii_lowercase()`,
-  `is_ascii_digit()`, `matches!(c, '-' | '_')`. One early `return Err(format!(…))` per rule, end with
-  `Ok(SensorId(…))`. Expected: clean; `/health` returns 500 until its literal is changed.
-- **B3:** `impl TryFrom<String> for SensorId` (calls the validation). New concept: `TryFrom`, `type Error`.
-  Maybe change `new` to take `String` / `impl Into<String>` so `try_from` doesn't re-allocate (only if
-  the user asks about cost).
-- **B4:** `#[serde(try_from = "String")]` on `SensorId`. Test: a bad id in POST → 422 with axum's default
-  plain-text rejection.
-- **B5 (optional):** `Path<SensorId>` in `get_latest_reading`, so the URL is validated by the extractor
-  (and the `match` on `SensorId::new` goes away). Note: the rejection is then 400 from axum.
-- Clean-ups from "Open points" (rename `_id`, owned `SensorId` in `Reading::new`, `"health"` literal).
+- **B5:** in `get_latest_reading`, change `Path(id): Path<String>` to `Path(sensor_id): Path<SensorId>`
+  and delete the `match SensorId::new(...)` block (and the commented-out `let … else`). Expected: clean,
+  maybe an unused-import warning to fix. An invalid id in the URL → 400 from axum's `Path` rejection,
+  with the message in the body; the `println!` no longer runs.
+- **Clean-ups** from "Open points": stale comment in `sensor_id.rs`, owned `SensorId` in `Reading::new`.
+- Optional: add a test for `Reading` JSON with an invalid `sensorId` (in `reading.test.rs`, same
+  `#[path]` layout). Tests for handlers need `#[tokio::test]` and calling the router; later.
 
 Then the rest of **stage 6**: `ApiError` enum (`NotFound`, `InvalidSensorId(String)`, …),
 `impl IntoResponse` with a JSON body, `From` conversions so `?` works, custom JSON rejections
 (`#[derive(FromRequest)]` with `rejection(ApiError)`), `thiserror`. `SensorId::new`'s `String` error
-becomes a proper error type.
+becomes a proper error type (e.g. `SensorIdError::Empty | TooLong | InvalidChars`), and the tests then
+`matches!` on variants instead of checking message text.
