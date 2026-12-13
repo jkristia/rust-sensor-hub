@@ -1,13 +1,16 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
+// tuple struct which contains a single inner field of type String
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(try_from = "String")]
-//  tuple struct which contains a single inner field of type String
 pub struct SensorId(String);
 
 impl SensorId {
     pub const MAX_LEN: usize = 50;
     pub fn new(sensor_id: &str) -> Result<SensorId, String> {
+        // validate id
         if sensor_id.is_empty() {
             return Err("id is empty".into());
         }
@@ -24,7 +27,6 @@ impl SensorId {
         if !valid {
             return Err("id contains one or more invalid characters".into());
         }
-        // validate id
         let id = sensor_id.to_string();
         Ok(SensorId(id))
     }
@@ -36,6 +38,13 @@ impl TryFrom<String> for SensorId {
     fn try_from(value: String) -> Result<Self, Self::Error> {
         // create a new id, it already returns  OK / Err<string>
         SensorId::new(&value)
+    }
+}
+
+// add support for to_string() on SensorId
+impl fmt::Display for SensorId {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}", self.0)
     }
 }
 

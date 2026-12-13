@@ -183,3 +183,45 @@ be a race you'd find in production.
 Fix: `map.get(id).cloned()` turns `Option<&Reading>` into `Option<Reading>`
 ([option-result.md](option-result.md), section 7). Returning `map.get(id)` as it is, with an
 `Option<Reading>` return type, is E0308 (expected `Option<Reading>`, found `Option<&Reading>`).
+
+---
+
+## 6. Parameters: `&T`, `&mut T` or `T`? (session 8)
+
+The signature is a contract the compiler checks:
+
+| Signature | Meaning | After the call, the caller… |
+| --- | --- | --- |
+| `fn f(x: &T)` | "I'll look at it" | still has it |
+| `fn f(x: &mut T)` | "I'll change it, then give it back" | still has it (changed) |
+| `fn f(x: T)` | "It's mine now" | **no longer has it** (moved; using it is E0382) |
+
+By value means **taking ownership**: the function may store it (`Reading::new`), turn it into
+something else (`into_…` methods), or just drop it. The caller can't tell which, only that it's gone.
+In TS, `(id: SensorId)` says nothing about whether the function keeps the object.
+
+- Only reads it → `&T`.
+- Stores or consumes it → `T`. The caller writes `.clone()` only if it still needs its own copy, so
+  the cost is visible where it happens. `&T` + `.clone()` inside would clone **every** time.
+- Same as methods: `Router::route(self, …)` consumes the router; `.clone(&self)` only looks.
+- **`Copy` types** (`f64`, `i32`, `bool`, `char`) are "by value" too, but passing them copies plain
+  bits and the caller keeps its own. Moves matter only for types that own something (`String`, `Vec`,
+  `SensorId`).
+
+### What a move actually copies
+
+A move is a **shallow copy of the value's own bytes** (a `memcpy`), after which the old variable is
+dead. Not a deep copy, and not a reference.
+
+```
+before:  caller's id        [ptr | len | cap] ──► heap: "kitchen"
+after:   reading.sensor_id  [ptr | len | cap] ──► same heap buffer
+         caller's id        (unusable: the compiler won't let you touch it)
+```
+
+- `SensorId(String)`: 24 bytes copied; the heap text isn't touched. One owner, so one free.
+- The cost is the size of the **struct itself**: `String`/`Vec`/`Box`/`HashMap` are a few words
+  whatever they hold. A big **inline** array (`[u8; 100_000]`) really is copied; the optimizer usually
+  removes that, but if it matters, `Box<T>` makes the move one pointer.
+- vs a reference: a borrow ties the user to the owner's lifetime; a move transfers ownership with no
+  lifetime attached. That's why storing needs ownership (section 3).

@@ -14,7 +14,7 @@ async fn health() -> Result<Json<Reading>, StatusCode> {
     let Ok(id) = SensorId::new("yes_i_am-alive") else {
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     };
-    let result: Reading = Reading::new(&id, 1.234);
+    let result: Reading = Reading::new(id, 1.234);
     Ok(Json(result))
 }
 async fn ping() -> &'static str {

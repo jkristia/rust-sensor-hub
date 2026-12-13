@@ -6,8 +6,7 @@ use axum::{
 };
 
 use crate::{
-    models::{Reading, SensorId},
-    state::AppState,
+    errors::ApiError, models::{Reading, SensorId}, state::AppState,
 };
 
 pub fn sensor_routes() -> Router<AppState> {
@@ -31,10 +30,10 @@ async fn get_all_readings(State(state): State<AppState>) -> Json<Vec<Reading>> {
 async fn get_latest_reading(
     State(state): State<AppState>,
     Path(sensor_id): Path<SensorId>,
-) -> Result<Json<Reading>, StatusCode> {
+) -> Result<Json<Reading>, ApiError> {
     let reading = state.store.get(&sensor_id);
     match reading {
         Some(r) => Ok(Json(r)),
-        None => Err(StatusCode::NOT_FOUND),
+        None => Err(ApiError::SensorNotFound(sensor_id)),
     }
 }

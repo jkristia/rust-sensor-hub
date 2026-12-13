@@ -144,8 +144,11 @@ impl fmt::Display for SensorId {
 }
 ```
 
-Not added yet: there's no need to print an id so far. For lookups use the `SensorId` itself, and
-`as_str()` where a `&str` is needed ([newtypes.md](newtypes.md), section 3).
+Added in session 8, when `ApiError`'s message needed the id (`format!("Sensor '{id}' not found")`).
+Before that, using `{}` on a `SensorId` was **E0277**, "`SensorId` doesn't implement
+`std::fmt::Display`": the `--` marks the `{}` that needs the trait, the `^^` the value that lacks it.
+`Debug` can be derived (developer output, obvious shape); `Display` can't, because only you know how
+the type should look to a user.
 
 ---
 
@@ -180,3 +183,31 @@ Fix: `#[derive(PartialEq, Eq, Hash)]` on `SensorId`.
   that (`NaN != NaN`), so it's only `PartialEq`, and so is `Reading` (it has an `f64` field).
 - Derive, don't hand-write: the derived versions compare and hash field by field, so they agree. A
   hash map relies on "if `a == b`, then `hash(a) == hash(b)`".
+
+---
+
+## 8. One `impl` block per trait, and blocks aren't scopes (session 8)
+
+`sensor_id.rs` now has three blocks for one type:
+
+```rust
+impl SensorId { pub const MAX_LEN … pub fn new(…) … }   // inherent: your own methods
+impl TryFrom<String> for SensorId { fn try_from(…) … }  // only TryFrom's items
+impl fmt::Display for SensorId { fn fmt(…) … }          // only Display's items
+```
+
+- A trait's methods go in **that trait's** `impl` block. Inherent methods go in `impl SensorId`, and
+  you may have several of those.
+- The blocks are **not scopes**. Every method belongs to the type, so any block can call any other
+  (`try_from` calls `SensorId::new`). Order in the file doesn't matter. ≈ a C# `partial class` split
+  by interface.
+- What limits access from **other modules** is visibility: inherent methods need `pub`; trait methods
+  need the trait **in scope** (`use std::io::Write` for `flush()`; prelude traits like `Display`,
+  `Clone`, `TryFrom` are always in scope).
+- An `impl` block can live in any module of the crate, but keeping it next to the type is the norm.
+
+## 9. Implementing a library's trait: `IntoResponse` for `ApiError` (session 8)
+
+The first time implementing a trait someone else **calls**. axum only knows `ApiError: IntoResponse`,
+so it can call `.into_response()`; what's inside is yours. → [axum-handlers.md](axum-handlers.md),
+section 11.

@@ -9,9 +9,9 @@ pub struct Reading {
 }
 
 impl Reading {
-    pub fn new(sensor: &SensorId, value: f64) -> Self {
+    pub fn new(sensor_id: SensorId, value: f64) -> Self {
         let reading: Reading = Reading {
-            sensor_id: sensor.clone(),
+            sensor_id,
             unit_location: None,
             value,
         };

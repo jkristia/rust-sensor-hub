@@ -111,9 +111,10 @@ validated**, so it can't fail. Validation happens once, where a string first bec
 invalid id to 500. The alternative is `SensorId::new("health").expect("literal id is valid")`: a
 hard-coded literal that fails is a bug in your code, so a panic is fine.
 
-Idiomatic polish (not done yet): a value you **store** is usually taken owned,
-`new(sensor_id: SensorId, …)`, and moved into the field, instead of `&SensorId` + `.clone()`. The
-caller decides whether to clone.
+Idiomatic polish (done in session 8): a value you **store** is taken owned,
+`new(sensor_id: SensorId, …)`, and moved into the field (field shorthand `sensor_id,`), instead of
+`&SensorId` + `.clone()`. The caller decides whether to clone. `health()` passes its id by value,
+because it doesn't use it afterwards. → [ownership-borrowing.md](ownership-borrowing.md), section 6.
 
 ---
 
@@ -143,3 +144,26 @@ impl SensorId {
 Deserializing goes through the same rules with `TryFrom<String>` and `#[serde(try_from = "String")]`,
 so there's no way to get an invalid `SensorId`, from code or from JSON. → [serde.md](serde.md),
 section 5. Tests: `src/models/sensor_id.test.rs`, [testing.md](testing.md).
+
+---
+
+## 8. `Path<SensorId>` and `Display` (session 8)
+
+**The URL is validated by the type too.** axum's `Path` extractor deserializes URL segments with serde,
+like `Json` does the body. Because `SensorId` has `#[serde(try_from = "String")]`, `Path<SensorId>`
+runs `SensorId::new`:
+
+```rust
+async fn get_latest_reading(
+    State(state): State<AppState>,
+    Path(sensor_id): Path<SensorId>,      // was Path<String> + a match on SensorId::new
+) -> Result<Json<Reading>, ApiError> { … }
+```
+
+An invalid id never reaches the handler: axum answers **400** itself, with the `SensorId::new` message
+as a plain-text body. If the handler runs, it holds a valid `SensorId`. Parse, don't validate, at the
+edge. (≈ an Angular route resolver that hands the component a checked, typed value.)
+
+**`Display` was added**, because an error message now prints the id (`format!("Sensor '{id}' not
+found")`). `{id:?}` would print `SensorId("kitchen")`. It also gives `id.to_string()` for free.
+→ [traits.md](traits.md), sections 6 and 8.

@@ -24,6 +24,10 @@ Questions asked while learning, and the explanations. One file per session.
   `format!` args, rejecting at deserialization with `TryFrom` + `#[serde(try_from)]`, `todo!()` and `!`,
   a misleading E0425 hint, attributes vs decorators, proc macros (shelved), unit tests + Test Explorer,
   test files next to the source with `#[path]`, no Jasmine hooks
+- [Session 8: `Path<SensorId>`, passing by value, and the first `ApiError`](session-08-path-ownership-apierror.md):
+  validating the URL with the extractor, `&T` vs `T` parameters, what a move copies, the JSON error
+  body, how axum calls `into_response`, `match self` arms, data in variants, E0308 from an annotation,
+  `Display` (E0277), one `impl` block per trait
 
 ## Topic notes
 
@@ -40,16 +44,19 @@ Notes on one topic, added to across sessions as new questions come up.
 - [axum handlers and extractors](axum-handlers.md): extractors as parameters, pass the function don't call
   it, debugging "not a `Handler`" with `#[axum::debug_handler]`, REST URLs, `api.rest`, default rejections
   and custom errors (plan), `AppState`/`State<T>`/`Router<S>`, several methods on one path, return types,
-  what a POST returns, `StatusCode` as a newtype, `Path` params and returning a 404 with `Result`
+  what a POST returns, `StatusCode` as a newtype, `Path` params and returning a 404 with `Result`,
+  `ApiError` + `IntoResponse` with a JSON body
 - [Shared state: `Arc`, `Mutex`, `Send` and `Sync`](shared-state.md): why `Arc<Mutex<_>>`, lock guards,
   scoped locks, deadlocks, interior mutability, auto traits, where the `Arc` lives, `let mut guard`,
   `unwrap` vs `expect`
 - [Traits](traits.md): defining and implementing, `Default`, `dyn Trait` and the composition root,
   supertraits (`Send + Sync`), async traits later, `Display` vs an inherent `to_string`, `PartialEq` /
-  `Eq` / `Hash` for map keys
+  `Eq` / `Hash` for map keys, one `impl` block per trait (blocks aren't scopes), implementing
+  `IntoResponse`
 - [Ownership and borrowing](ownership-borrowing.md): borrows as checked pointers, lifetime elision,
   why getters return `&str`, `as_`/`to_`/`into_`, when a clone is needed (storing vs reading), moves are
-  cheap and deep copies are visible, why a reference can't escape a lock guard
+  cheap and deep copies are visible, why a reference can't escape a lock guard, `&T` vs `&mut T` vs `T`
+  parameters, what a move copies
 - [Iterators](iterators.md): `values().cloned().collect()`, laziness, reading "`Cloned<…>` is not an
   iterator"
 - [`Option` and `Result`](option-result.md): no null, no exceptions, checking isn't unpacking, `match` as
@@ -59,8 +66,12 @@ Notes on one topic, added to across sessions as new questions come up.
   placeholders and specs (width, precision, alignment, bases), inline args take identifiers only,
   `Display`, building strings, UTF-8 length/indexing/slicing, searching, splitting, trimming, replacing,
   case, iterating chars, parsing numbers, what allocates
+- [Enums](enums.md): enums with data vs C# enums and TS discriminated unions, the three variant shapes,
+  exhaustive `match`, `if let` / `let … else` / `matches!`, methods and traits on enums (`match self`),
+  enums in JSON (`tag`, `rename_all`), enums as error types, size, `as` casts, closed vs open sets
 - [Testing](testing.md): `#[test]` and asserts, unit vs integration tests, this project's
   `foo.test.rs` + `#[path]` layout, testing serde with `serde_json` (dev-dependency, raw strings,
   turbofish), Rust equivalents of Jasmine hooks, Test Explorer and debugging in VS Code
 - [Newtypes: `SensorId`](newtypes.md): parse, don't validate, slug vs assigned ids, tuple structs,
-  `as_str()`, as a map key, `Reading::new` takes a `SensorId`, the validation rules
+  `as_str()`, as a map key, `Reading::new` takes a `SensorId`, the validation rules, `Path<SensorId>`,
+  `Display`

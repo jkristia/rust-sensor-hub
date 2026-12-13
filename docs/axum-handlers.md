@@ -140,7 +140,7 @@ What axum returns (plain text body):
 | valid JSON, wrong shape (missing field, wrong type) | 422 Unprocessable Entity |
 | extra field | accepted: serde ignores it (`#[serde(deny_unknown_fields)]` would reject it) |
 
-### Custom error responses (planned: stage 6, right after 3c)
+### Custom error responses (stage 6; `ApiError` started in session 8, see section 11)
 
 Two ways, discussed in session 4:
 
@@ -346,4 +346,65 @@ Converting the store's `Option<Reading>`: `match` (`Some(r) => Ok(Json(r))`, `No
 An invalid id (once `SensorId` validates) → **400 Bad Request**: "your request is malformed", as opposed
 to "that sensor doesn't exist". 404 would also be defensible, but hides the difference.
 
-`StatusCode` can't carry a message, so errors have empty bodies for now. JSON error bodies are stage 6.
+`StatusCode` can't carry a message, so errors had empty bodies. Session 8: the 404 now comes from
+`ApiError` with a JSON body (section 11), and the 400 comes from `Path<SensorId>` itself
+([newtypes.md](newtypes.md), section 8).
+
+---
+
+## 11. `ApiError`: your own error type as a response (session 8)
+
+`src/errors.rs`:
+
+```rust
+#[derive(Serialize)]
+struct ErrorBody { error: String }          // the JSON shape: { "error": "…" }
+
+pub enum ApiError { SensorNotFound(SensorId) }   // what went wrong
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, message): (StatusCode, String) = match self {
+            ApiError::SensorNotFound(id) => (StatusCode::NOT_FOUND, format!("Sensor '{id}' not found")),
+        };
+        (status, Json(ErrorBody { error: message })).into_response()
+    }
+}
+```
+
+Handler: `-> Result<Json<Reading>, ApiError>`, and `None => Err(ApiError::SensorNotFound(sensor_id))`.
+
+**Two types, two jobs.** `ApiError` says *what* went wrong (handlers return it, variants can carry
+internal data). `ErrorBody` is *how it looks on the wire* (only `into_response` uses it, so no `pub`, no
+`Deserialize`). A struct with `derive(Serialize)` instead of `serde_json::json!`, because `serde_json`
+is only a dev-dependency.
+
+**Who calls `into_response`?** Not `Err(...)`: that just wraps a value. The flow:
+
+```
+handler returns  Err(ApiError::SensorNotFound(id))   ← a plain value
+axum: result.into_response()                         ← axum calls this after the handler returns
+  Result's impl: Ok(v) → v.into_response(), Err(e) → e.into_response()   ← your method
+  your match self → (404, Json(ErrorBody { … }))
+```
+
+axum implements `IntoResponse` for `Result<T, E>` when both `T` and `E` do. It never looks inside
+`ApiError`; the status and message are decided in your `match`. ≈ an ASP.NET exception filter, except
+the mapping lives on the type.
+
+**`match self`** checks which variant `self` is and runs that arm. An arm is an inline branch (like a
+`case`), not a closure: it can use the surrounding variables and `return`, and its value becomes the
+`match`'s value. With a data-carrying variant, the pattern must bind the data
+(`SensorNotFound(id)`), or it's E0532. `match self` on an owned `self` moves `id` out.
+
+**Errors hit on the way:**
+- **E0308** "expected `&str`, found `String`" on the `format!` arm: the expectation came from the
+  annotation `(StatusCode, &str)` on the `let`, not from that line. With E0308, look for what
+  *declared* the expected type. A `&str` can't point at `format!`'s result anyway: it's a temporary
+  dropped at the end of the arm. Fix: `(StatusCode, String)` and move `message` into `ErrorBody`.
+- **E0277** "`SensorId` doesn't implement `Display`" for `{}`: implement `Display`
+  ([traits.md](traits.md), section 6).
+- `format!("{}", &id)`: the `&` isn't needed; format macros borrow their arguments.
+
+Still plain text: axum's own rejections (invalid id in the URL → 400, bad JSON body → 415/400/422).
+Next: custom rejections so they use `ErrorBody` too.
