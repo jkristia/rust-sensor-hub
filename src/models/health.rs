@@ -8,8 +8,8 @@ pub enum HealthState {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-#[serde(rename_all = "camelCase")] // JSON in camelCase, internally snake_Case
-pub struct HealtStatus {
+#[serde(rename_all = "camelCase")] // JSON in camelCase, internally snake_case
+pub struct HealthStatus {
     pub status: HealthState,
     pub version: String,
 }

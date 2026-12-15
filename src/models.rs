@@ -1,7 +1,8 @@
 mod health;
 mod reading;
 mod sensor_id;
-pub use health::HealtStatus;
-pub use health::HealthState;
+mod version;
+pub use health::{HealthState, HealthStatus};
 pub use reading::Reading;
 pub use sensor_id::SensorId;
+pub use version::VERSION;
