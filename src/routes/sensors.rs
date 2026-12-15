@@ -32,9 +32,9 @@ async fn get_latest_reading(
     State(state): State<AppState>,
     ApiPath(sensor_id): ApiPath<SensorId>,
 ) -> Result<Json<Reading>, ApiError> {
-    let reading = state.store.get(&sensor_id);
-    match reading {
-        Some(r) => Ok(Json(r)),
-        None => Err(ApiError::SensorNotFound(sensor_id)),
-    }
+    let reading = state
+        .store.get(&sensor_id) // get Option<Reading> => reading or None
+        .ok_or(ApiError::SensorNotFound(sensor_id)) // turn into Result<value, error>, Ok(reading), Err(err)
+        ?; // return Err(err) early, success returns value
+    Ok(Json(reading)) // value is guarenteed at this point
 }

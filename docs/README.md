@@ -64,7 +64,8 @@ Notes on one topic, added to across sessions as new questions come up.
   iterator"
 - [`Option` and `Result`](option-result.md): no null, no exceptions, checking isn't unpacking, `match` as
   an expression, `if let`, `let … else` (Swift's `guard`), which to use when, `ok_or` / `map`,
-  `clone` vs `cloned`, `?` preview, when `expect` is fine
+  `clone` vs `cloned`, `ok_or` + `?` (early return, why it beats nested `match`, not TS `?.`), when
+  `expect` is fine
 - [Strings: formatting and manipulation](strings.md): `&str` vs `String` and converting, `format!`
   placeholders and specs (width, precision, alignment, bases), inline args take identifiers only,
   `Display`, building strings, UTF-8 length/indexing/slicing, searching, splitting, trimming, replacing,
