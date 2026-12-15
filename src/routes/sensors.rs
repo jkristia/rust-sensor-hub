@@ -2,7 +2,7 @@ use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 
 use crate::{
     errors::ApiError,
-    extractors::ApiPath,
+    extractors::{ApiJson, ApiPath},
     models::{Reading, SensorId},
     state::AppState,
 };
@@ -14,7 +14,10 @@ pub fn sensor_routes() -> Router<AppState> {
 }
 
 #[axum::debug_handler]
-async fn create_reading(State(state): State<AppState>, Json(reading): Json<Reading>) -> StatusCode {
+async fn create_reading(
+    State(state): State<AppState>,
+    ApiJson(reading): ApiJson<Reading>,
+) -> StatusCode {
     state.store.insert(reading);
     StatusCode::CREATED
 }
