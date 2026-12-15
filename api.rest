@@ -9,9 +9,6 @@
 ### health
 GET {{host}}/health
 
-### ping
-GET {{host}}/ping
-
 ###
 GET {{host}}/api/sensors
 

@@ -9,14 +9,6 @@ pub struct Reading {
 }
 
 impl Reading {
-    pub fn new(sensor_id: SensorId, value: f64) -> Self {
-        let reading: Reading = Reading {
-            sensor_id,
-            unit_location: None,
-            value,
-        };
-        reading // instead of return reading;
-    }
     pub fn sensor_id(&self) -> &SensorId {
         // return a borrowed field (a pointer, not a copy)
         &self.sensor_id
