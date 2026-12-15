@@ -28,6 +28,9 @@ Questions asked while learning, and the explanations. One file per session.
   validating the URL with the extractor, `&T` vs `T` parameters, what a move copies, the JSON error
   body, how axum calls `into_response`, `match self` arms, data in variants, E0308 from an annotation,
   `Display` (E0277), one `impl` block per trait
+- [Session 9: `From<PathRejection>` and the `ApiPath` extractor](session-09-custom-rejections.md):
+  the end goal (one JSON error shape), why extractor errors bypass the handler, `From`, a match arm
+  that returns the rejection's status and text, `#[derive(FromRequestParts)]`, parts vs body
 
 ## Topic notes
 
@@ -45,14 +48,14 @@ Notes on one topic, added to across sessions as new questions come up.
   it, debugging "not a `Handler`" with `#[axum::debug_handler]`, REST URLs, `api.rest`, default rejections
   and custom errors (plan), `AppState`/`State<T>`/`Router<S>`, several methods on one path, return types,
   what a POST returns, `StatusCode` as a newtype, `Path` params and returning a 404 with `Result`,
-  `ApiError` + `IntoResponse` with a JSON body
+  `ApiError` + `IntoResponse` with a JSON body, custom rejections with an `ApiPath` extractor, parts vs body
 - [Shared state: `Arc`, `Mutex`, `Send` and `Sync`](shared-state.md): why `Arc<Mutex<_>>`, lock guards,
   scoped locks, deadlocks, interior mutability, auto traits, where the `Arc` lives, `let mut guard`,
   `unwrap` vs `expect`
 - [Traits](traits.md): defining and implementing, `Default`, `dyn Trait` and the composition root,
   supertraits (`Send + Sync`), async traits later, `Display` vs an inherent `to_string`, `PartialEq` /
   `Eq` / `Hash` for map keys, one `impl` block per trait (blocks aren't scopes), implementing
-  `IntoResponse`
+  `IntoResponse`, `From` / `Into` conversions
 - [Ownership and borrowing](ownership-borrowing.md): borrows as checked pointers, lifetime elision,
   why getters return `&str`, `as_`/`to_`/`into_`, when a clone is needed (storing vs reading), moves are
   cheap and deep copies are visible, why a reference can't escape a lock guard, `&T` vs `&mut T` vs `T`

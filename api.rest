@@ -40,4 +40,4 @@ Content-Type: application/json
 GET {{host}}/api/sensors
 
 ###
-GET {{host}}/api/sensors/livingroom/latest
+GET {{host}}/api/sensors/!livingroom/latest

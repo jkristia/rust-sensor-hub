@@ -43,7 +43,7 @@ sensor-hub/
 | 3 | Several sensors, in-memory state: `POST /api/readings`, `GET /api/sensors`, `GET /api/sensors/{id}/latest` | `Vec`, `HashMap`, shared state `Arc<Mutex<_>>`, axum `State` and `Path` extractors, `Deserialize`, traits + `dyn` | ✅ done (3c in session 6) |
 | 4 | Split into modules (`routes/`, `models.rs`) | `mod`, `pub`, file layout | ✅ done early (session 3) |
 | 5 | Mock sensors as background tasks (kitchen, bedroom, outside, cpu…) | `tokio::spawn`, intervals, `trait Sensor`, generics, `rand` | |
-| 6 | Error handling: replace `unwrap`, proper HTTP errors, custom JSON rejections | `Result`, `?`, custom error enum, `impl IntoResponse`, `thiserror`, `FromRequest` | 🔶 started: `SensorId` validation (session 7), `Path<SensorId>` + first `ApiError` variant (session 8); custom rejections next |
+| 6 | Error handling: replace `unwrap`, proper HTTP errors, custom JSON rejections | `Result`, `?`, custom error enum, `impl IntoResponse`, `thiserror`, `FromRequest` | 🔶 started: `SensorId` validation (session 7), `Path<SensorId>` + first `ApiError` variant (session 8), `ApiPath` extractor → JSON 400 (session 9); `Json` rejection next |
 | 7 | SQLite persistence for historical data | sqlx, migrations, async DB, timestamps (`chrono`/`time`) | |
 | 8 | Queries: history, min/max/avg over a window (`?window=1h`) | `Query` extractor, iterators, `Option` | |
 | 9 | Angular UI: list sensors, latest values, history chart | CORS (`tower-http`), API design | |
@@ -52,30 +52,38 @@ sensor-hub/
 | 12 | Logging/config | `tracing`, env config | |
 | ⭐ | Pico W real sensor / deploy server to a Pi | embedded `no_std`, embassy, cross-compiling | stretch |
 
-## Current state (end of session 8, 2026-12-13)
+## Current state (end of session 9, 2026-12-14)
 
 Stages 1, 2, 3 and 4 are **done**. Stage 6 so far: **validated `SensorId`** (session 7: rules in
 `SensorId::new`, `TryFrom<String>`, `#[serde(try_from = "String")]`, 10 unit tests), **`Path<SensorId>`**
 (session 8: the URL id is validated by the extractor) and the **first `ApiError`** (session 8:
-`SensorNotFound(SensorId)` → 404 with a JSON body `{ "error": "Sensor 'x' not found" }`).
+`SensorNotFound(SensorId)` → 404 with a JSON body `{ "error": "Sensor 'x' not found" }`) and the
+**`ApiPath<T>` extractor** (session 9: wraps `Path`, rejection converted with
+`From<PathRejection> for ApiError`, so an invalid URL id is a 400 with the JSON body).
 
 The store keeps the **latest reading per sensor** (`HashMap<SensorId, Reading>`; posting the same sensor
 again replaces it). `POST /api/sensors` → 201, **422 for an invalid `sensorId`** (axum's `Json`
 rejection, plain text), `GET /api/sensors` → list, `GET /api/sensors/{id}/latest` → 200 + reading,
-**404 + JSON** for an unknown sensor (`ApiError`), **400** for an invalid id (axum's `Path` rejection,
-plain text).
+**404 + JSON** for an unknown sensor (`ApiError`), **400 + JSON** for an invalid id (`ApiPath` →
+`ApiError::PathRejected`).
 
 Design decisions (session 6): sensor ids are **client-chosen, validated slugs**; server-assigned ids
 come later for readings (SQLite). "Parse, don't validate": holding a `SensorId` proves it's valid.
 `Reading::new` takes an owned `SensorId`, so it can't fail and doesn't clone.
 Session 8: one JSON error shape, `{ "error": "…" }` (`ErrorBody`); `ApiError` in `src/errors.rs`.
+Session 9: the goal of the rest of stage 6, stated to the user: **every** error response uses that
+shape (contract for the Angular UI). Extractors in `src/extractors.rs`.
 
 ```
 src/
-├── main.rs            # mod models; mod routes; mod state; mod storage; mod errors;  routes::app(), bind, serve
+├── main.rs            # mod errors; mod extractors; mod models; mod routes; mod state; mod storage;  routes::app(), bind, serve
 ├── errors.rs          # struct ErrorBody { error: String } (derive Serialize, private);
-│                      #   pub enum ApiError { SensorNotFound(SensorId) };
+│                      #   pub enum ApiError { SensorNotFound(SensorId), PathRejected(PathRejection) };
 │                      #   impl IntoResponse: match self → (StatusCode, String), (status, Json(body)).into_response()
+│                      #   (PathRejected → (StatusCode::BAD_REQUEST, rejection.body_text()));
+│                      #   impl From<PathRejection> for ApiError
+├── extractors.rs      # #[derive(FromRequestParts)] #[from_request(via(Path), rejection(ApiError))]
+│                      #   pub struct ApiPath<T>(pub T);
 ├── models.rs          # mod reading; mod sensor_id;  pub use Reading, SensorId
 ├── models/reading.rs  # Reading: derive(Debug, Serialize, Deserialize, Clone), rename_all = "camelCase",
 │                      #   private fields sensor_id: SensorId, unit_location: Option<String>, value: f64
@@ -97,14 +105,14 @@ src/
 └── routes/
     ├── health.rs      # GET /health -> Result<Json<Reading>, StatusCode> (let…else on SensorId::new("yes_i_am-alive"), 500), GET /ping
     └── sensors.rs     # GET / (get_all_readings), POST / (create_reading -> 201),
-                       #   GET /{id}/latest (Path<SensorId>, -> Result<Json<Reading>, ApiError>, None → SensorNotFound)
-api.rest               # REST Client requests (seed kitchen, livingroom; list; livingroom latest)
+                       #   GET /{id}/latest (ApiPath<SensorId>, -> Result<Json<Reading>, ApiError>, None → SensorNotFound)
+api.rest               # REST Client requests (seed kitchen, livingroom; list; `!livingroom` latest → 400)
 ```
 
 Open points / clean-ups (mention at the start of next session):
-- `sensor_id.rs`: the tuple-struct comment could be a `///` doc comment. `Self::new` vs `SensorId::new`
-  in `try_from` (nit).
-- `errors.rs`: `format!("Sensor '{}' not found", id)` → inline `{id}` (clippy nit).
+- `errors.rs`: `PathRejected` hard-codes `StatusCode::BAD_REQUEST`; `rejection.status()` keeps axum's
+  500 for server-side path errors (explained, user's call). `ApiError::PathRejected(value)` in `from` →
+  `Self::` (nit). `Self::new` vs `SensorId::new` in `try_from` (nit).
 - Ids are case-sensitive (`Kitchen` ≠ `kitchen`). Fine for now; revisit if it bites.
 - `health()` still returns a `Reading`; a proper status struct is planned.
 - Locks use `.unwrap()`. `.expect("readings lock poisoned")` is the idiomatic version (optional).
@@ -260,15 +268,21 @@ between; a clean-up/restructure will be requested at some point.
   `format!` result; format macros borrow their args
 - **`Display`** implemented (E0277 for `{}`), `write!`, free `to_string()`; one `impl` block per trait,
   blocks aren't scopes (≈ C# `partial class`)
+- **Custom rejections** (session 9, see `docs/axum-handlers.md` §12): extractor failures bypass the
+  handler; **`From`** (see `docs/traits.md` §10, `Into` for free, used by `?` and by axum); a variant
+  holding the rejection, `.status()` / `.body_text()`; `#[derive(FromRequestParts)]` +
+  `#[from_request(via(Path), rejection(ApiError))]`; generic tuple struct `ApiPath<T>(pub T)`;
+  request **parts vs body** (`FromRequestParts` vs `FromRequest`, why `Json` is last)
 
 ## Next step: the rest of stage 6
 
 One change at a time, expected compile result after each:
-- **More `ApiError` variants + custom rejections:** axum's own rejections (invalid id in the URL → 400,
-  bad JSON body → 415/400/422) still return plain text. Goal: they use `ErrorBody` too. Steps:
-  `From<PathRejection>` / `From<JsonRejection>` for `ApiError` (variants carrying the rejection's
-  message and status), then a custom extractor with `#[derive(FromRequest)]` + `#[from_request(via(…),
-  rejection(ApiError))]` (needs axum's `macros` feature, already on), used in place of `Path` / `Json`.
+- **`Json` rejection (next):** a bad JSON body (415/400/422, e.g. `"sensorId": ""`) still returns plain
+  text. Same pattern as `ApiPath` (done in session 9): a `JsonRejected(JsonRejection)` variant
+  (`axum::extract::rejection::JsonRejection`), `impl From<JsonRejection> for ApiError`, then
+  `ApiJson<T>(pub T)` with **`#[derive(FromRequest)]`** (body, not parts) +
+  `#[from_request(via(Json), rejection(ApiError))]`, used in `create_reading`. One change at a time.
+  Test with an invalid `sensorId` and with a missing `Content-Type` (415) in `api.rest`.
 - **`?` in handlers:** with `From` impls, `?` converts errors into `ApiError`. A natural place: the store
   returning `Option` → `.ok_or(ApiError::SensorNotFound(…))?`.
 - **`SensorIdError` enum** (`Empty | TooLong | InvalidChars`) instead of `String` errors, with `Display`;

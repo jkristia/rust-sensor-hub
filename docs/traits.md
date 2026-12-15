@@ -211,3 +211,30 @@ impl fmt::Display for SensorId { fn fmt(…) … }          // only Display's it
 The first time implementing a trait someone else **calls**. axum only knows `ApiError: IntoResponse`,
 so it can call `.into_response()`; what's inside is yours. → [axum-handlers.md](axum-handlers.md),
 section 11.
+
+---
+
+## 10. `From`: conversions between types (session 9)
+
+`impl From<A> for B` = "I know how to build a `B` from an `A`":
+
+```rust
+impl From<PathRejection> for ApiError {
+    fn from(value: PathRejection) -> Self {
+        Self::PathRejected(value)       // a variant name works like a function
+    }
+}
+```
+
+≈ a typed conversion operator in C#, but it **never runs silently**. It only runs where you call it:
+
+- `ApiError::from(rejection)`
+- `rejection.into()`: you get `Into` for free from `From` (blanket impl), with the target type
+  inferred. Implement `From`, call either.
+- `?` on a `Result<_, A>` in a function returning `Result<_, B>` calls `B::from` on the error
+  (step 4 of stage 6).
+- A library that requires `From`, such as axum's `#[from_request(rejection(ApiError))]`, which
+  converts the extractor's rejection ([axum-handlers.md](axum-handlers.md), section 12).
+
+`From` can't fail. A conversion that can fail is `TryFrom` (with `type Error`), as on `SensorId`
+([newtypes.md](newtypes.md)).

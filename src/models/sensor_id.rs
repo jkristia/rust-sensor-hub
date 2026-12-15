@@ -2,7 +2,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-// tuple struct which contains a single inner field of type String
+/// tuple struct which contains a single inner field of type String
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(try_from = "String")]
 pub struct SensorId(String);

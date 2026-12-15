@@ -1,12 +1,10 @@
-use axum::{
-    Json, Router,
-    extract::{Path, State},
-    http::StatusCode,
-    routing::get,
-};
+use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 
 use crate::{
-    errors::ApiError, models::{Reading, SensorId}, state::AppState,
+    errors::ApiError,
+    extractors::ApiPath,
+    models::{Reading, SensorId},
+    state::AppState,
 };
 
 pub fn sensor_routes() -> Router<AppState> {
@@ -29,7 +27,7 @@ async fn get_all_readings(State(state): State<AppState>) -> Json<Vec<Reading>> {
 #[axum::debug_handler]
 async fn get_latest_reading(
     State(state): State<AppState>,
-    Path(sensor_id): Path<SensorId>,
+    ApiPath(sensor_id): ApiPath<SensorId>,
 ) -> Result<Json<Reading>, ApiError> {
     let reading = state.store.get(&sensor_id);
     match reading {

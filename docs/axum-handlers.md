@@ -406,5 +406,50 @@ the mapping lives on the type.
   ([traits.md](traits.md), section 6).
 - `format!("{}", &id)`: the `&` isn't needed; format macros borrow their arguments.
 
-Still plain text: axum's own rejections (invalid id in the URL → 400, bad JSON body → 415/400/422).
-Next: custom rejections so they use `ErrorBody` too.
+Still plain text at the end of session 8: axum's own rejections (invalid id in the URL → 400, bad JSON
+body → 415/400/422). The `Path` one is fixed in section 12.
+
+---
+
+## 12. Custom rejections: the `ApiPath` extractor (session 9)
+
+**The problem.** `ApiError` covers errors the handler decides (404). But `Path` and `Json` fail
+*before* the handler runs: axum sends its own plain-text rejection (400 / 422) and the handler is never
+called. To get `{ "error": "…" }` there too, the extractor itself must produce `ApiError`.
+
+**Step 1: convert the rejection.** Each extractor has a rejection type (`PathRejection`,
+`JsonRejection`) with `.status()` and `.body_text()`. A variant holds it, and `From` builds the variant
+([traits.md](traits.md), section 10):
+
+```rust
+pub enum ApiError {
+    SensorNotFound(SensorId),
+    PathRejected(PathRejection),
+}
+// into_response:
+Self::PathRejected(rejection) => (rejection.status(), rejection.body_text()),
+```
+
+`status()` rather than a fixed 400: a route/type mismatch is a server bug and axum reports it as 500.
+
+**Step 2: wrap the extractor** (`src/extractors.rs`, needs axum's `macros` feature):
+
+```rust
+#[derive(FromRequestParts)]
+#[from_request(via(Path), rejection(ApiError))]
+pub struct ApiPath<T>(pub T);
+```
+
+"Extract via `Path`; on failure, `ApiError::from(rejection)`." The derive writes the extractor. In the
+handler: `ApiPath(sensor_id): ApiPath<SensorId>`. Both the struct and its field are `pub`, because the
+handler destructures it in another module.
+
+**Parts vs body.** axum splits a request into **parts** (method, URL, headers) and the **body**.
+
+| Trait | Reads | Examples | Derive |
+|---|---|---|---|
+| `FromRequestParts` | parts, any number of times | `Path`, `Query`, `State` | `#[derive(FromRequestParts)]` |
+| `FromRequest` | the body, once | `Json` | `#[derive(FromRequest)]` |
+
+That's why a body extractor must be the **last** handler parameter, and why the `Json` wrapper will use
+`FromRequest`.
